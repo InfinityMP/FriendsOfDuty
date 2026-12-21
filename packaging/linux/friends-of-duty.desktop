@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Friends of Duty
+Comment=The multiplayer of Call of Duty Classic, from your own copy
+Exec=AppRun
+Icon=friends-of-duty
+Categories=Game;
+Terminal=false

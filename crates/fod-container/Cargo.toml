@@ -1,0 +1,26 @@
+[package]
+name = "fod-container"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Reads the PS3 files the game comes in: PKG, SFO, RAP, EDAT headers, SELF, ELF and PRX."
+
+[lints]
+workspace = true
+
+[features]
+# Makes packages and executables for tests.
+testkit = []
+
+[dependencies]
+aes.workspace = true
+cbc.workspace = true
+ctr.workspace = true
+cmac.workspace = true
+hmac.workspace = true
+sha1.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

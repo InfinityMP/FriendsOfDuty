@@ -1,0 +1,19 @@
+/target/
+# Nothing of the game, and no key or licence, is ever committed. A test checks every file for it.
+*.pkg
+*.rap
+*.rif
+*.edat
+*.keys
+*.self
+*.sprx
+*.prx
+*.elf
+*.BIN
+*.pk3
+*.roq
+*.fodimg
+/install/
+/scratch/
+# Working notes, kept out of the repository.
+/notes/

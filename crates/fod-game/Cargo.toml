@@ -1,0 +1,20 @@
+[package]
+name = "fod-game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fod-codegen.workspace = true
+fod-overlay.workspace = true
+fod-runtime.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+fod-render.workspace = true
+winit.workspace = true
+cpal.workspace = true
+gilrs.workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "fod-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# It asks what has been released and checks what comes down. It knows nothing of the recompiler or of the launcher.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

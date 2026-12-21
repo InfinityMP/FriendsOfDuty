@@ -1,0 +1,16 @@
+[package]
+name = "fod-lab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fod-container.workspace = true
+
+fod-ppu.workspace = true
+fod-exporter = { path = "../fod-exporter" }
+fod-codegen.workspace = true

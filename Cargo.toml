@@ -1,0 +1,72 @@
+[workspace]
+resolver = "3"
+members = ["crates/fod-container", "crates/fod-ppu", "crates/fod-exporter", "crates/fod-lab", "crates/fod-codegen", "crates/fod-runtime", "crates/fod-net", "crates/fod-overlay", "crates/fod-render", "crates/fod-game", "crates/fod-launcher", "crates/fod-update", "crates/fod-updater"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+fod-container = { path = "crates/fod-container" }
+fod-codegen = { path = "crates/fod-codegen" }
+fod-runtime = { path = "crates/fod-runtime" }
+fod-net = { path = "crates/fod-net" }
+fod-ppu = { path = "crates/fod-ppu" }
+fod-overlay = { path = "crates/fod-overlay" }
+fod-render = { path = "crates/fod-render" }
+fod-update = { path = "crates/fod-update" }
+bytemuck = "1"
+pollster = "1"
+png = "0.18"
+wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "wgsl", "naga-ir"] }
+winit = "0.30"
+cpal = "0.18"
+gilrs = "0.11"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+ctr = "0.9"
+cmac = "0.7"
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+rayon = "1"
+libm = "0.2"
+cranelift-codegen = { version = "0.139", default-features = false, features = ["std", "x86", "unwind"] }
+cranelift-frontend = "0.139"
+region = "4"
+libc = "0.2"
+windows-sys = { version = "0.61", features = ["Win32_System_Memory", "Win32_System_Threading", "Win32_System_Kernel", "Win32_System_Diagnostics_Debug", "Win32_Foundation", "Wdk_Graphics_Direct3D", "Win32_System_ProcessStatus", "Win32_System_SystemInformation"] }
+libloading = "0.8"
+target-lexicon = "0.13.6"
+fs4 = "0.13"
+tempfile = "3"
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Only release is built and kept: debug information stays small so one target folder is enough.
+[profile.dev]
+opt-level = 2
+debug = "line-tables-only"
+
+# Other people's crates check themselves in their own tests; here their checks would only slow the game down.
+[profile.dev.package."*"]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"

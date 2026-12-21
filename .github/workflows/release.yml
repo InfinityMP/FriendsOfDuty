@@ -1,0 +1,144 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUSTFLAGS: -D warnings
+
+jobs:
+  # The tag and the version in Cargo.toml must agree, or the launcher would never see the release as newer.
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: The tag must be the version
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          said=$(sed -n '/^\[workspace\.package\]/,/^\[/p' Cargo.toml | sed -n 's/^version *= *"\(.*\)"/\1/p' | head -1)
+          echo "tag $tag, Cargo.toml $said"
+          [ "$tag" = "$said" ] || { echo "::error::the tag says $tag but Cargo.toml says $said"; exit 1; }
+          printf '%s\n' "$tag" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || {
+            echo "::error::$tag is not three numbers, which is all the launcher understands"; exit 1; }
+
+  windows:
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: cargo test --workspace --locked --release
+      - run: cargo build --release --locked -p fod-launcher -p fod-updater -p fod-exporter -p fod-game
+      - name: Gather them
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for p in fod-launcher fod-updater fod-exporter fod-game; do
+            cp "target/release/$p.exe" out/
+          done
+          cp README.md LICENSE out/
+          # A single file for people, while the updater takes the programs one at a time.
+          (cd out && 7z a -tzip ../friends-of-duty-windows-x64.zip ./*)
+          mv friends-of-duty-windows-x64.zip out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: What the game needs to build here
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev squashfs-tools zstd
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: cargo test --workspace --locked --release
+      - name: The one file
+        env:
+          FOD_PROFILE: release
+        run: bash packaging/linux/appimage.sh
+      - name: Gather them
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp target/FriendsOfDuty-x86_64.AppImage out/
+          for p in fod-launcher fod-updater fod-exporter fod-game; do
+            cp "target/x86_64-unknown-linux-gnu/release/$p" out/
+          done
+          cp README.md LICENSE out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Lay them out, and make sure nothing of the game slipped in
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp parts/windows/* parts/linux/* out/
+          cd out
+          # Every name the launcher looks for must be here, or an update would stop halfway.
+          for name in fod-launcher.exe fod-updater.exe fod-exporter.exe fod-game.exe \
+                      FriendsOfDuty-x86_64.AppImage fod-launcher fod-updater fod-exporter fod-game; do
+            [ -s "$name" ] || { echo "::error::$name is missing from the release"; exit 1; }
+          done
+          # Nothing of the game, no licence and no key is ever published.
+          if ls | grep -Eiq '\.(pkg|rap|rif|edat|keys|self|sprx|prx|fodimg)$'; then
+            echo "::error::something of the game is in the release"; exit 1
+          fi
+          sha256sum ./* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          notes=$(mktemp)
+          {
+            echo "Friends of Duty ${TAG}."
+            echo
+            echo "The multiplayer of Call of Duty Classic, built from your own copy of the game."
+            echo "Nothing of the game is in this release: you need your own package, licence and console keys."
+            echo
+            echo "- **Windows**: \`friends-of-duty-windows-x64.zip\`, or the four programs on their own."
+            echo "- **Linux and Steam Deck**: \`FriendsOfDuty-x86_64.AppImage\`, one file to copy over."
+            echo
+            echo "Start \`fod-launcher\` (or the AppImage) and it will ask for your files."
+            echo "A launcher already installed will offer this version by itself."
+          } > "$notes"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file "$notes" out/*

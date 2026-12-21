@@ -1,0 +1,19 @@
+#!/bin/sh
+# Friends of Duty. With no words after it the launcher opens; "setup ..." is the recompiler's own program, for
+# scripts and for other launchers; "play ..." is the game itself.
+here=$(dirname "$(readlink -f "$0")")
+what=$1
+
+if [ "$what" = setup ]; then
+    shift
+    exec "$here/usr/bin/fod-exporter" "$@"
+fi
+if [ "$what" = play ]; then
+    shift
+    exec "$here/usr/bin/fod-game" "$@"
+fi
+if [ "$what" = update ]; then
+    shift
+    exec "$here/usr/bin/fod-updater" "$@"
+fi
+exec "$here/usr/bin/fod-launcher" "$@"
