@@ -1161,7 +1161,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "fod-codegen"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -1180,7 +1180,7 @@ dependencies = [
 
 [[package]]
 name = "fod-container"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aes",
  "cbc",
@@ -1194,14 +1194,14 @@ dependencies = [
 
 [[package]]
 name = "fod-duel"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fod-plugin",
 ]
 
 [[package]]
 name = "fod-exporter"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "fod-codegen",
@@ -1217,7 +1217,7 @@ dependencies = [
 
 [[package]]
 name = "fod-game"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "cpal",
@@ -1234,7 +1234,7 @@ dependencies = [
 
 [[package]]
 name = "fod-icon"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "png",
  "winit",
@@ -1242,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "fod-infinity"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "beholder-client",
@@ -1261,7 +1261,7 @@ dependencies = [
 
 [[package]]
 name = "fod-lab"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fod-codegen",
  "fod-container",
@@ -1271,7 +1271,7 @@ dependencies = [
 
 [[package]]
 name = "fod-launcher"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "fod-icon",
@@ -1289,7 +1289,7 @@ dependencies = [
 
 [[package]]
 name = "fod-mods"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fod-net",
  "fod-plugin",
@@ -1304,7 +1304,7 @@ dependencies = [
 
 [[package]]
 name = "fod-net"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "getrandom 0.3.4",
  "if-addrs",
@@ -1312,7 +1312,7 @@ dependencies = [
 
 [[package]]
 name = "fod-overlay"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytemuck",
  "png",
@@ -1321,14 +1321,14 @@ dependencies = [
 
 [[package]]
 name = "fod-plugin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cbindgen",
 ]
 
 [[package]]
 name = "fod-ppu"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fod-container",
  "libm",
@@ -1336,14 +1336,14 @@ dependencies = [
 
 [[package]]
 name = "fod-probe"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fod-plugin",
 ]
 
 [[package]]
 name = "fod-records"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "env_logger",
@@ -1358,7 +1358,7 @@ dependencies = [
 
 [[package]]
 name = "fod-render"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytemuck",
  "fod-overlay",
@@ -1371,7 +1371,7 @@ dependencies = [
 
 [[package]]
 name = "fod-runtime"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fod-codegen",
  "fod-container",
@@ -1384,14 +1384,14 @@ dependencies = [
 
 [[package]]
 name = "fod-uo"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fod-plugin",
 ]
 
 [[package]]
 name = "fod-update"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1401,7 +1401,7 @@ dependencies = [
 
 [[package]]
 name = "fod-updater"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fod-update",
  "libc",
