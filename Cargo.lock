@@ -1311,6 +1311,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fod-netplay"
+version = "0.1.2"
+dependencies = [
+ "fod-plugin",
+ "libloading",
+ "miniz_oxide 0.8.9",
+]
+
+[[package]]
 name = "fod-overlay"
 version = "0.1.2"
 dependencies = [

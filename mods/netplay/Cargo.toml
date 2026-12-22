@@ -1,0 +1,19 @@
+[package]
+name = "fod-netplay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Playing online on any network that has a netplay.h plugin."
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+fod-plugin.workspace = true
+libloading.workspace = true
+# What the game says about a room, made short enough for a network's list.
+miniz_oxide = "0.8"

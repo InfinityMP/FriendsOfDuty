@@ -1654,7 +1654,8 @@ typedef struct FodProvider {
      */
     int32_t (*admit)(void *user, struct FodAddress from, const char *name);
     /**
-     * The line to the one at `from` ended. `kicked` is 1 if this computer put them out.
+     * The line to the one at `from` ended: a guest of this computer's, or the one whose room it was in. What the game
+     * still sends them, a goodbye, is to go out. `kicked` is 1 if this computer put them out.
      */
     void (*gone)(void *user, struct FodAddress from, int32_t kicked);
     /**

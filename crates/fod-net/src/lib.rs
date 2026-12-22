@@ -592,16 +592,6 @@ impl Guest {
     }
 }
 
-/// The line to the one who keeps the room is gone, and with it the room.
-fn cut(role: &mut Role, events: &mut VecDeque<Event>, cause: Cause) {
-    if let Role::Guest(g) = std::mem::take(role) {
-        events.push_back(match g.asked {
-            Some((request, _)) => Event::Refused(request, Refusal::NoAnswer),
-            None => Event::Closed(cause),
-        });
-    }
-}
-
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -619,6 +609,17 @@ impl Shared {
     fn gone(&self, at: SocketAddr, kicked: bool) {
         if let Some(p) = &self.provider {
             p.gone(at, kicked);
+        }
+    }
+
+    /// The line to the one who keeps the room is gone, and with it the room.
+    fn cut(&self, role: &mut Role, events: &mut VecDeque<Event>, cause: Cause) {
+        if let Role::Guest(g) = std::mem::take(role) {
+            self.gone(g.at, false);
+            events.push_back(match g.asked {
+                Some((request, _)) => Event::Refused(request, Refusal::NoAnswer),
+                None => Event::Closed(cause),
+            });
         }
     }
 
@@ -827,7 +828,7 @@ impl Shared {
                     packets.push_back((owner, r.0.to_vec()));
                 }
             }
-            _ => cut(&mut s.role, &mut s.events, Cause::Left),
+            _ => self.cut(&mut s.role, &mut s.events, Cause::Left),
         }
         Some(())
     }
@@ -864,7 +865,7 @@ impl Shared {
                     None => g.link.lost(now),
                 } =>
             {
-                cut(&mut s.role, &mut s.events, Cause::Lost);
+                self.cut(&mut s.role, &mut s.events, Cause::Lost);
             }
             _ => {}
         }
@@ -895,6 +896,7 @@ impl Shared {
             }
             Role::Guest(mut g) => {
                 g.link.send(&[LEAVE]);
+                self.gone(g.at, false);
                 s.leaving.push((g.link, g.at, now));
             }
             Role::Alone => {}

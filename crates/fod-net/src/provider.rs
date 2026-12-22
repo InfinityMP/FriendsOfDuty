@@ -49,7 +49,8 @@ pub trait Provider: Send + Sync {
         true
     }
 
-    /// Our line to the one at `from` ended. `kicked`: we put them out.
+    /// Our line to the one at `from` ended: a guest of ours, or the one whose room we were in. What we still send them, a
+    /// goodbye, is to go out. `kicked`: we put them out.
     fn gone(&self, from: SocketAddr, kicked: bool) {
         let _ = (from, kicked);
     }

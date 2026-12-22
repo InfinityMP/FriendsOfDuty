@@ -1363,7 +1363,8 @@ pub struct Provider {
     pub keeping: unsafe extern "C" fn(user: *mut c_void, room: *const RoomInfo),
     /// Whether the one at `from` may come into this computer's room by the name `name`: 1 or 0.
     pub admit: unsafe extern "C" fn(user: *mut c_void, from: Address, name: *const c_char) -> i32,
-    /// The line to the one at `from` ended. `kicked` is 1 if this computer put them out.
+    /// The line to the one at `from` ended: a guest of this computer's, or the one whose room it was in. What the game
+    /// still sends them, a goodbye, is to go out. `kicked` is 1 if this computer put them out.
     pub gone: unsafe extern "C" fn(user: *mut c_void, from: Address, kicked: i32),
     /// Milliseconds to wait for the answer to a join, as finding a path can take a while. 0: as on the local network.
     pub patience: u32,

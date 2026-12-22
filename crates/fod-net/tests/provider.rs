@@ -154,8 +154,8 @@ impl Player {
 fn a_room_on_another_network() {
     let world = Arc::default();
     let keeper = Tunnel::new(0, &world, "Mallory");
-    let (host, mut ann) =
-        (Player::new("Host", Some(keeper.clone())), Player::new("Ann", Some(Tunnel::new(1, &world, ""))));
+    let anns = Tunnel::new(1, &world, "");
+    let (host, mut ann) = (Player::new("Host", Some(keeper.clone())), Player::new("Ann", Some(anns.clone())));
     let mallorys = Tunnel::new(2, &world, "");
     let mut mallory = Player::new("Mallory", Some(mallorys.clone()));
     let mut neighbour = Player::new("Neighbour", None);
@@ -207,6 +207,7 @@ fn a_room_on_another_network() {
     host.0.kick(me);
     ann.hears("kick", |e| (*e == Event::Kicked).then_some(()));
     assert!(keeper.gone.lock().unwrap().contains(&(made_up(1), true)));
+    assert_eq!(anns.gone.lock().unwrap()[..], [(made_up(0), false)], "her own way out of the room");
     host.0.leave();
     let end = Instant::now() + Duration::from_secs(5);
     while world.lock().unwrap().room.is_some() {

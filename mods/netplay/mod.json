@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "id": "netplay",
+  "name": "Netplay",
+  "version": "1",
+  "about": "Playing online on the network a plugin brings (netplay.h): the one a launcher names, or the one in this mod's own folder. Without a plugin the game plays on the local network, as always.",
+  "plugin": "fod_netplay"
+}

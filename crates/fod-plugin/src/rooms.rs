@@ -69,7 +69,8 @@ pub trait Provider: Send + Sync + 'static {
         true
     }
 
-    /// The line to the one at `from` ended. `kicked`: this computer put them out.
+    /// The line to the one at `from` ended: a guest of this computer's, or the one whose room it was in. What the game
+    /// still sends them, a goodbye, is to go out. `kicked`: this computer put them out.
     fn gone(&self, from: Address, kicked: bool) {
         let _ = (from, kicked);
     }
