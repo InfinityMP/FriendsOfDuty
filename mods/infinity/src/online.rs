@@ -59,8 +59,9 @@ const BOARD_FRESH: Duration = Duration::from_secs(120);
 /// How often, and for how long, the leaderboards are asked what became of the player's line in a match.
 const VERDICT_EVERY: Duration = Duration::from_secs(4);
 const VERDICT_FOR: Duration = Duration::from_secs(180);
-/// What the player is told when a match they played does not count.
-pub const DID_NOT_COUNT: &str = "This match didn't count: the players didn't agree on the final score.";
+/// What the player is told when a match they played does not count. It is true either way: the others gave other
+/// numbers, or too few of them reported.
+pub const DID_NOT_COUNT: &str = "This match didn't count: its final score couldn't be confirmed.";
 
 /// What the mod needs of the world outside: the game's socket and rooms, and Beholder.
 pub trait Outside: Send + Sync + 'static {
@@ -943,7 +944,7 @@ impl Online {
                         s.awaited = None;
                     }
                     "refused" => {
-                        note("the match does not count: the players did not agree on the final score");
+                        note("the match does not count: its final score could not be confirmed");
                         status(DID_NOT_COUNT);
                         s.awaited = None;
                     }

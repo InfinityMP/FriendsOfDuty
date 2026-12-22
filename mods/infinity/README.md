@@ -79,7 +79,8 @@ when its players agree on it:
    than half of the other players who reported give the same numbers: their own report never counts for it, and in a
    match of two the other's is enough. Only players the other reports name have a say.
 4. Each mod asks what became of its player's line (`GET /v1/matches/<id>`). One that did not count says so on the
-   menus: "This match didn't count: the players didn't agree on the final score."
+   menus: "This match didn't count: its final score couldn't be confirmed." That is so whether the others gave other
+   numbers or too few of them reported.
 
 So a game changed to report more kills for its own player gains nothing. The host's game keeps the score, as it always
 did, so a host's game changed to give everybody the same false numbers would still be believed. The server keeps the
