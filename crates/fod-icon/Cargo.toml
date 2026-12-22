@@ -1,0 +1,17 @@
+[package]
+name = "fod-icon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# A build script uses it without `window`, so winit is not built a second time for the build.
+[dependencies]
+png.workspace = true
+winit = { workspace = true, optional = true }
+
+[features]
+window = ["dep:winit"]

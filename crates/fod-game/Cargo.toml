@@ -19,3 +19,7 @@ fod-render.workspace = true
 winit.workspace = true
 cpal.workspace = true
 gilrs.workspace = true
+fod-icon = { workspace = true, features = ["window"] }
+
+[build-dependencies]
+fod-icon.workspace = true

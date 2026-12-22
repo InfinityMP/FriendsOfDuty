@@ -1222,12 +1222,21 @@ dependencies = [
  "clap",
  "cpal",
  "fod-codegen",
+ "fod-icon",
  "fod-mods",
  "fod-overlay",
  "fod-render",
  "fod-runtime",
  "gilrs",
  "serde_json",
+ "winit",
+]
+
+[[package]]
+name = "fod-icon"
+version = "0.1.0"
+dependencies = [
+ "png",
  "winit",
 ]
 
@@ -1265,6 +1274,7 @@ name = "fod-launcher"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "fod-icon",
  "fod-overlay",
  "fod-update",
  "gilrs",

@@ -20,6 +20,10 @@ gilrs.workspace = true
 pollster.workspace = true
 wgpu.workspace = true
 winit.workspace = true
+fod-icon = { workspace = true, features = ["window"] }
+
+[build-dependencies]
+fod-icon.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

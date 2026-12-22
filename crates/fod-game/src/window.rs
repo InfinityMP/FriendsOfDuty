@@ -92,7 +92,7 @@ impl<F: FnOnce()> Play<F> {
     fn open(&mut self, events: &ActiveEventLoop) -> Result<(), Box<dyn std::error::Error>> {
         let options = settings::shared();
         let full = options.lock().unwrap_or_else(PoisonError::into_inner).settings.full_screen;
-        let look = Window::default_attributes()
+        let look = fod_icon::with_icon(Window::default_attributes())
             .with_title("Friends of Duty")
             .with_inner_size(LogicalSize::new(1280, 720))
             .with_min_inner_size(LogicalSize::new(320, 180))
