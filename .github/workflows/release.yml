@@ -92,7 +92,7 @@ jobs:
             cp "target/x86_64-unknown-linux-gnu/release/$p" out/
             cp "target/x86_64-unknown-linux-gnu/release/$p" pack/
           done
-          cp README.md LICENSE out/
+          # The README and the licence are in the release once, from Windows: here they go in the zip only.
           cp target/x86_64-unknown-linux-gnu/release/fod-records out/fod-records-linux-x64
           # As for Windows: one file with the mods and the version, for the Infinity Launcher.
           cp README.md LICENSE pack/
