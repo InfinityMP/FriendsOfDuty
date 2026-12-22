@@ -5,7 +5,7 @@
   "repo": "InfinityMP/FriendsOfDuty",
   "inputs": [
     {
-      "id": "pkg",
+      "id": "game",
       "label": "Your Call of Duty Classic package for the PlayStation 3 (NPUB30065, a .pkg file).",
       "help": "Bought on the PlayStation Store, from your own console. It is read once, to make the game's files on this computer: nothing of it is ever sent anywhere.",
       "formats": [{ "type": "file", "extensions": ["pkg"] }]
@@ -25,7 +25,7 @@
   ],
   "prepare": {
     "program": ["fod-exporter.exe", "fod-exporter"],
-    "args": ["build", "--pkg={input:pkg}", "--rap={input:rap}", "--keys={input:keys}", "--out={data}", "--progress=recomplauncher"],
+    "args": ["build", "--pkg={input:game}", "--rap={input:rap}", "--keys={input:keys}", "--out={data}", "--progress=recomplauncher"],
     "label": "Make the game's files from your package",
     "done": ["{data}/manifest.json"],
     "keeps_copy": true

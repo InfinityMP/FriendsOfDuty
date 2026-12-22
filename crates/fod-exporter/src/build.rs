@@ -170,7 +170,7 @@ fn from_package(path: &Path, e: Error) -> Failure {
         Error::Io(e) => Failure::io(path, &e),
         Error::MissingKey(_) => Failure::input("keys", "missing-key", e.to_string()),
         Error::Licence(_) => Failure::input("rap", "wrong-licence", e.to_string()),
-        _ => Failure::input("pkg", "damaged-package", e.to_string()),
+        _ => Failure::input("game", "damaged-package", e.to_string()),
     }
 }
 
@@ -200,17 +200,17 @@ fn verify(o: &Options, f: &Folders, r: &Reporter) -> Result<Input, Failure> {
         licences.push(klicensee);
     }
 
-    let unreadable = |e: std::io::Error| Failure::input("pkg", "unreadable", format!("{}: {e}", o.pkg.display()));
+    let unreadable = |e: std::io::Error| Failure::input("game", "unreadable", format!("{}: {e}", o.pkg.display()));
     let file = File::open(&o.pkg).map_err(unreadable)?;
     let mut pkg = Pkg::open(BufReader::new(file), &keys).map_err(|e| from_package(&o.pkg, e))?;
     let (id, title) = game::identify(&mut pkg).map_err(|e| from_package(&o.pkg, e))?;
     if id != game::TITLE_ID {
         let text = format!("this package is {title} ({id}), not {} ({})", game::TITLE, game::TITLE_ID);
-        return Err(Failure::input("pkg", "wrong-game", text));
+        return Err(Failure::input("game", "wrong-game", text));
     }
     if let Some(path) = game::missing(&pkg).first() {
         let text = format!("the package has no {path}: it is not the whole game");
-        return Err(Failure::input("pkg", "incomplete-package", text));
+        return Err(Failure::input("game", "incomplete-package", text));
     }
     // The licence before the long steps, so a wrong one is told at once.
     let main = pkg.find(game::MULTIPLAYER.main).cloned();
@@ -238,7 +238,7 @@ fn verify(o: &Options, f: &Folders, r: &Reporter) -> Result<Input, Failure> {
     let hash = hex(&hasher.finalize());
     if !KNOWN.iter().any(|k| k.0 == hash) {
         if pkg.content_id == KNOWN_ID && size == 986_666_880 {
-            return Err(Failure::input("pkg", "damaged-package", "the package is damaged: its contents were changed"));
+            return Err(Failure::input("game", "damaged-package", "the package is damaged: its contents were changed"));
         }
         r.warning("unknown-package", "this release of the game was never tested; it may not work");
     }

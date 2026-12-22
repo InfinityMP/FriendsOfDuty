@@ -381,10 +381,10 @@ mod tests {
 
     #[test]
     fn launcher_lines() {
-        let bad = Failure::input("pkg", "wrong-game", "This is\nnot it");
+        let bad = Failure::input("game", "wrong-game", "This is\nnot it");
         let (lines, state) = run(Format::Recomplauncher, Err(&bad));
         assert_eq!(lines[0], "progress 0.000 Checking your files");
-        assert_eq!(lines.last().unwrap(), "wrong-input pkg This is not it");
+        assert_eq!(lines.last().unwrap(), "wrong-input game This is not it");
         assert_eq!((state.state.as_str(), state.code.as_deref()), ("failed", Some("wrong-game")));
         let (lines, _) = run(Format::Recomplauncher, Ok(()));
         assert_eq!(lines.last().unwrap(), "progress 1.000 Finished");

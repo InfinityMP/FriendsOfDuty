@@ -194,12 +194,12 @@ fn each_wrong_file_is_named() {
     let g = Game::new();
     let b = std::fs::read(g.path("game.pkg")).unwrap();
     std::fs::write(g.path("game.pkg"), &b[..b.len() / 2]).unwrap();
-    assert_eq!(error(&g.build("json", &["right.rap"])), is("pkg", "damaged-package"));
+    assert_eq!(error(&g.build("json", &["right.rap"])), is("game", "damaged-package"));
     std::fs::write(g.path("game.pkg"), b"hello").unwrap();
-    assert_eq!(error(&g.build("json", &["right.rap"])), is("pkg", "damaged-package"));
+    assert_eq!(error(&g.build("json", &["right.rap"])), is("game", "damaged-package"));
 
     let g = Game::with(&[BLR], "NPUB00000", 10);
-    assert_eq!(error(&g.build("json", &["right.rap"])), is("pkg", "wrong-game"));
+    assert_eq!(error(&g.build("json", &["right.rap"])), is("game", "wrong-game"));
 
     // Code nobody understands is our fault, and leaves a report.
     let g = Game::with(&[0x0000_0001, BLR], "NPUB30065", 10);
