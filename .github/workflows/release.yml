@@ -76,6 +76,9 @@ jobs:
             libasound2-dev libudev-dev squashfs-tools zstd
       - run: rustup show active-toolchain || rustup toolchain install
       - run: cargo test --workspace --locked --release
+      # The leaderboard server, for Infinity's machine: never part of the game, and built before it, so the game's own
+      # build is the last word on the mods' libraries.
+      - run: cargo build --release --locked -p fod-records --target x86_64-unknown-linux-gnu
       - name: The one file
         env:
           FOD_PROFILE: release
@@ -90,6 +93,7 @@ jobs:
             cp "target/x86_64-unknown-linux-gnu/release/$p" pack/
           done
           cp README.md LICENSE out/
+          cp target/x86_64-unknown-linux-gnu/release/fod-records out/fod-records-linux-x64
           # As for Windows: one file with the mods and the version, for the Infinity Launcher.
           cp README.md LICENSE pack/
           bash packaging/mods.sh target/x86_64-unknown-linux-gnu/release pack linux
@@ -123,7 +127,7 @@ jobs:
           # Every name the launcher looks for must be here, or an update would stop halfway.
           for name in fod-launcher.exe fod-updater.exe fod-exporter.exe fod-game.exe friends-of-duty-windows-x64.zip \
                       FriendsOfDuty-x86_64.AppImage fod-launcher fod-updater fod-exporter fod-game \
-                      friends-of-duty-linux-x64.zip; do
+                      friends-of-duty-linux-x64.zip fod-records-linux-x64; do
             [ -s "$name" ] || { echo "::error::$name is missing from the release"; exit 1; }
           done
           # Nothing of the game, no licence and no key is ever published, loose or in the zips.
@@ -162,5 +166,8 @@ jobs:
             echo
             echo "Start \`fod-launcher\` (or the AppImage) and it will ask for your files."
             echo "A launcher already installed will offer this version by itself."
+            echo
+            echo "\`fod-records-linux-x64\` is the leaderboard server, for whoever runs one (deploy/infinity): players"
+            echo "do not need it."
           } > "$notes"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file "$notes" out/*

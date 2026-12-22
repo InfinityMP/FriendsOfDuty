@@ -8,8 +8,9 @@ with the owner's go. How the game uses them is in [mods/infinity/README.md](../.
    and joined by invitation, but not from the Infinity Launcher's list or by their code.
 2. **Identity Provider**: add the line of `identity-game.toml`. Until then friends see the id, `friendsofduty`, not the
    name.
-3. **The records server**: build `fod-records` (`cargo build --release -p fod-records`), install it with
-   `fod-records.service` (a `friendsofduty` user, `/var/lib/friendsofduty`), and put a TLS proxy for
+3. **The records server**: `fod-records-linux-x64` from the release, checked against its `SHA256SUMS` (built on Ubuntu
+   24.04: glibc 2.39 or later), or `cargo build --release -p fod-records`. Install it as `/usr/local/bin/fod-records`
+   with `fod-records.service` (a `friendsofduty` user, `/var/lib/friendsofduty`), and put a TLS proxy for
    `friendsofduty.infinitymp.dev` in front of `127.0.0.1:7310`. It needs nothing else: no UDP, since players meet
    through Beholder. Back it up with `fod-records backup <file> --db /var/lib/friendsofduty/records.db`, also while it
    runs; `export <gamertag>` and `delete <gamertag>` answer a player who asks. Until it is up, ranked matches play as
