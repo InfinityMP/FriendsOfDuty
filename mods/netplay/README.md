@@ -23,14 +23,35 @@ A plugin is a program that runs with the game. Use only one you trust.
 | A player leaves or is put out | `left` |
 | A room chosen in a launcher, or an invitation accepted | `join_room`: the game goes there by itself |
 | Invite friends | `open_page("invite")` |
+| A ranked match is over | `report`: every player's game reports the final scoreboard the host's game sent it |
+| The Leaderboards menu | `scores`, answered with `scores_found`: everybody, the player's friends, or their own place |
 
 Players meet only with the same version and the same mode (classic or United Offensive).
 
+## Leaderboards
+
+The game has one board, kept from ranked matches: the kills of a whole career, with the deaths beside them. The network
+keeps it as `kills`, and decides which matches count. On a network with the Infinity SDK it is set up like this:
+
+```toml
+[[board]]
+game = "friendsofduty"
+id = "kills"
+title = "Kills"
+word = "players"
+keep = "sum"
+periods = ["ever", "month"]
+least = 0
+most = 500
+```
+
+A match that did not count says so on the menus. The host's game keeps the score, as it always did, so a host's game
+changed to give everybody the same false numbers would still be believed. With this mod a ranked match begins once two
+players are ready, where the game waited for half of the room's places.
+
 ## Not there yet
 
-- Leaderboards, and what the Infinity mod does for them (matches that count when the players agree). The game's own boards
-  open, and are empty.
-- The game's own list of friends stays empty.
+- The game's own list of friends has only those who are on the leaderboards.
 - The player's name is taken when the game starts. Whoever signs in later plays under the new name after a restart.
 
 `mods/infinity` does all this for one network. Only one of the two can carry the game's rooms at a time.

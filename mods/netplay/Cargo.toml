@@ -14,6 +14,8 @@ workspace = true
 
 [dependencies]
 fod-plugin.workspace = true
+# The numbers of matches.
+getrandom = "0.3"
 libloading.workspace = true
 # What the game says about a room, made short enough for a network's list.
 miniz_oxide = "0.8"

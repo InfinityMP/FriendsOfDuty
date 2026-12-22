@@ -5,13 +5,19 @@
 //! one, or while the plugin has nothing to offer (nobody is signed in), the game plays on the local network.
 
 mod abi;
+mod boards;
+mod scoreboard;
 
 use abi::*;
+use boards::{Boards, KILLS, Question};
 use fod_plugin::rooms::{Address, Inbound, Network, Provider, ROOM_HIDDEN, Room, ScoreAnswer, ScoreAsk};
-use fod_plugin::{Game, Level, events};
+use fod_plugin::{Align, Color, Game, Level, NOBODY as EVERYBODY, StateField, events};
+use scoreboard::{Board, Gathering};
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -31,6 +37,17 @@ const DATA: usize = 200;
 const REST: usize = 16 * 1024;
 /// How long after the menus first show the game goes to a room chosen outside it.
 const SETTLED: Duration = Duration::from_secs(4);
+/// How long the player is shown a word on the menus.
+const SHOWN: Duration = Duration::from_secs(8);
+/// The game's `Cvar_VariableIntegerValue`.
+const CVAR_INT: u32 = 0x8_7890;
+/// Where the lobby asks it for `sv_maxclients`, to know whether enough players are ready for a Ranked Match to begin:
+/// half of them must be. Each is the address after the call.
+const RANKED_READY: [u32; 3] = [0x18_EAF0, 0x18_ECB4, 0x18_ECDC];
+/// How many ready players a Ranked Match begins with, where the game asked for four of eight.
+const RANKED_LEAST: i64 = 2;
+/// How players move once a match is over and its scoreboard final (the game's `PM_INTERMISSION`).
+const INTERMISSION: i32 = 5;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -94,9 +111,10 @@ struct Heard {
     chosen: Mutex<Option<(Room, Address)>>,
     /// The longest description of a room so far.
     longest: AtomicUsize,
-    /// Answers for the game's leaderboards, by ticket, until it takes them.
-    scores: Mutex<Vec<(u32, ScoreAnswer)>>,
-    tickets: AtomicU32,
+    /// Never locked while the plugin is called: it answers from inside.
+    boards: Mutex<Boards>,
+    /// A word for the player, and since when they see it.
+    word: Mutex<Option<(&'static str, Option<Instant>)>>,
 }
 
 impl Heard {
@@ -156,6 +174,27 @@ unsafe extern "C" fn join_failed(ctx: *mut c_void, host: NetplayAddress, why: u3
     unsafe { heard(ctx) }.network.unreachable(to_game(host), matches!(why, REFUSED | FULL | OTHER_VERSION));
 }
 
+unsafe extern "C" fn scores_found(ctx: *mut c_void, request: u32, rows: *const NetplayScore, count: u32, total: u32) {
+    // SAFETY: as above. A newer plugin's rows may be longer than ours: each says how long it is.
+    unsafe {
+        let step = if rows.is_null() || count == 0 { 0 } else { (*rows).size as usize };
+        let count = if step < size_of::<NetplayScore>() { 0 } else { count as usize };
+        let all: Vec<NetplayScore> = (0..count).map(|n| *rows.byte_add(n * step)).collect();
+        lock(&heard(ctx).boards).found(request, (!rows.is_null()).then_some(&all), total);
+    }
+}
+
+unsafe extern "C" fn counted(ctx: *mut c_void, _: *const c_char, counts: c_int) {
+    // SAFETY: as above.
+    let h = unsafe { heard(ctx) };
+    if counts == 1 {
+        h.note("the match counts on the leaderboards");
+    } else {
+        h.note("the match does not count: its final score could not be confirmed");
+        *lock(&h.word) = Some((boards::DID_NOT_COUNT, None));
+    }
+}
+
 unsafe extern "C" fn send(ctx: *mut c_void, data: *const u8, length: u32, to: NetplayAddress) -> c_int {
     // SAFETY: as above.
     unsafe { heard(ctx).network.send(std::slice::from_raw_parts(data, length as usize), to_game(to)).into() }
@@ -192,6 +231,27 @@ impl Online {
     fn player(&self) -> Option<NetplayPlayer> {
         let mut who = NOBODY;
         (ask!(self.plugin, player(&mut who), 0) == 1).then_some(who)
+    }
+
+    fn question(&self, q: Question) {
+        if ask!(self.plugin, scores(q.request, KILLS.as_ptr(), q.which, q.first, q.count), 0) == 0 {
+            lock(&self.heard.boards).none(q.request);
+        }
+    }
+
+    /// The match the game records goes to the leaderboards as its host counted it. Every player's game does this, and
+    /// a player's line counts when the others tell the same.
+    fn report(&self, me: &str) {
+        let board = lock(&self.heard.boards).recorded(me);
+        let board = match board {
+            Ok(b) => b,
+            Err(why) => return self.heard.note(why),
+        };
+        let lines: Vec<NetplayScore> = board.lines.iter().map(|l| boards::result(l, me)).collect();
+        let id = c(&board.id_text());
+        self.heard
+            .note(&format!("the match's final scoreboard goes to the leaderboards, as match {}", board.id_text()));
+        ask!(self.plugin, report(KILLS.as_ptr(), id.as_ptr(), lines.as_ptr(), lines.len() as u32), ());
     }
 }
 
@@ -270,33 +330,33 @@ impl Provider for Online {
         ask!(self.plugin, left(to_plugin(from), kicked.into()), ());
     }
 
-    /// The header has no list of friends: an empty one. With none at all the game takes the player for signed out, and says
-    /// so with an error.
+    /// The header has no list of friends, but its leaderboards know those who are on them: the ones the game wants. With
+    /// no list at all the game takes the player for signed out, and says so with an error.
     fn friends(&self) -> Option<Vec<String>> {
-        self.player().map(|_| Vec::new())
+        self.player()?;
+        let (names, question) = lock(&self.heard.boards).friends();
+        if let Some(q) = question {
+            self.question(q);
+        }
+        Some(names)
     }
 
-    /// Leaderboards are for later (netplay.h has them). Until then nobody has a score, and what the game wants kept is
-    /// kept by nobody. With no answer at all the game takes the player for signed out, and says so with an error.
+    /// With no answer at all the game takes the player for signed out, and says so with an error.
     fn score(&self, ask: ScoreAsk) -> Option<u32> {
-        let nothing = |rows| ScoreAnswer::Rows { rows, total: 0 };
-        let answer = match ask {
-            ScoreAsk::Record { .. } => ScoreAnswer::Recorded { rank: 0 },
-            ScoreAsk::Range { .. } => nothing(Vec::new()),
-            ScoreAsk::Players { names, .. } => nothing(vec![None; names.len()]),
-        };
-        let ticket = self.heard.tickets.fetch_add(1, Relaxed) % 0xFFFF + 1;
-        let mut waiting = lock(&self.heard.scores);
-        // Those nobody came for.
-        waiting.truncate(63);
-        waiting.insert(0, (ticket, answer));
+        let me = self.player().map(|p| text(&p.name)).unwrap_or_default();
+        // What the game records of the player's career goes nowhere: a match counts by its final scoreboard.
+        if matches!(ask, ScoreAsk::Record { .. }) {
+            self.report(&me);
+        }
+        let (ticket, question) = lock(&self.heard.boards).ask(ask, &me);
+        if let Some(q) = question {
+            self.question(q);
+        }
         Some(ticket)
     }
 
     fn scored(&self, ticket: u32) -> Option<ScoreAnswer> {
-        let mut waiting = lock(&self.heard.scores);
-        let at = waiting.iter().position(|w| w.0 == ticket)?;
-        Some(waiting.remove(at).1)
+        lock(&self.heard.boards).take(ticket)
     }
 
     fn invite(&self) -> bool {
@@ -334,8 +394,8 @@ fn load(game: Game) -> Result<(), String> {
         notes: Mutex::default(),
         chosen: Mutex::default(),
         longest: AtomicUsize::new(0),
-        scores: Mutex::default(),
-        tickets: AtomicU32::new(0),
+        boards: Mutex::default(),
+        word: Mutex::default(),
     }));
     // The plugin may keep the table, so it stays, as its texts do.
     let table = Box::leak(Box::new(NetplayGame {
@@ -354,7 +414,8 @@ fn load(game: Game) -> Result<(), String> {
         join_failed: Some(join_failed),
         send: Some(send),
         join_server: None,
-        scores_found: None,
+        scores_found: Some(scores_found),
+        counted: Some(counted),
     }));
     let wrong = |e: libloading::Error| format!("{}: {e}", path.display());
     // SAFETY: the player or their launcher put this program there to be run. It stays for as long as the game runs.
@@ -380,6 +441,8 @@ fn load(game: Game) -> Result<(), String> {
     if !game.provide(online.clone(), PATIENCE) {
         return Err("another mod carries the game's rooms already".into());
     }
+    ranked(game);
+    scoreboards(game, heard);
     game.after(events::FRAME, move |_| write(game, heard));
     game.after(events::MENU_DRAW, move |_| {
         // The game's network is there only from the first search or room on. Until then the plugin works here: the player
@@ -389,8 +452,85 @@ fn load(game: Game) -> Result<(), String> {
         }
         write(game, heard);
         go(game, heard);
+        show(game, heard);
     });
     Ok(())
+}
+
+/// Lets a Ranked Match begin once two players are ready. The game waits for half of the room's places, four of eight:
+/// more than there may be on a network at one time, and leaderboards come only of ranked matches.
+fn ranked(game: Game) {
+    let hooked = game.hook(CVAR_INT, 0, move |call| {
+        // There it must be asked for that setting, or this is another build of the game.
+        let asked = RANKED_READY.contains(&call.caller()) && game.text_at(call.int(0) as u32) == "sv_maxclients";
+        call.next();
+        if asked {
+            call.set_result(call.result().min(2 * RANKED_LEAST));
+        }
+    });
+    if !hooked {
+        game.log_as(Level::Warning, "ranked matches still wait for half of the room");
+    }
+}
+
+/// When a match is over, the host's game sends the final scoreboard to every player's, and each reports it when the game
+/// records the match.
+fn scoreboards(game: Game, heard: &'static Heard) {
+    let ended = |board: Board| {
+        heard.note(&format!("the match is over: a final scoreboard of {} players", board.lines.len()));
+        lock(&heard.boards).ended(board);
+    };
+    // Whether this map's scoreboard went out.
+    let sent = Rc::new(Cell::new(false));
+    let s = sent.clone();
+    game.after(events::MAP_START, move |_| s.set(false));
+    game.after(events::SERVER_FRAME, move |_| {
+        if sent.get() || !game.hosting() {
+            return;
+        }
+        let players: Vec<_> = game.all_players().collect();
+        let moving = |p| game.state(p).map(|s| s.int(StateField::MoveType));
+        if !players.iter().any(|&p| moving(p) == Some(INTERMISSION)) {
+            return;
+        }
+        sent.set(true);
+        let number = |n: i32| n.clamp(0, i32::from(u16::MAX)) as u16;
+        let line_of = |p| {
+            let ((score, deaths), name) = (game.score(p)?, game.player_name(p));
+            let l = scoreboard::Line { name, kills: number(score), deaths: number(deaths) };
+            scoreboard::name_ok(&l.name).then_some(l)
+        };
+        let playing = players.into_iter().filter(|&p| game.team(p) != "spectator");
+        let lines = playing.filter_map(line_of).take(scoreboard::MOST_LINES).collect();
+        let board = Board { id: scoreboard::new_id(), lines };
+        if !board.parts().iter().all(|part| game.send_to_player(EVERYBODY, part)) {
+            game.log_as(Level::Warning, "the match's final scoreboard did not reach every player");
+        }
+        ended(board);
+    });
+    let gathering = RefCell::new(Gathering::default());
+    let hears = game.on_message(move |_, data| {
+        // On the host, its own players' games send nothing of the kind.
+        if !game.hosting()
+            && let Some(board) = gathering.borrow_mut().take(data)
+        {
+            ended(board);
+        }
+    });
+    if !hears {
+        game.log_as(Level::Warning, "final scoreboards cannot be heard: matches will not count on the leaderboards");
+    }
+}
+
+/// A word for the player, on the menus for a while.
+fn show(game: Game, heard: &Heard) {
+    let mut word = lock(&heard.word);
+    let Some((text, since)) = &mut *word else { return };
+    if since.get_or_insert_with(Instant::now).elapsed() < SHOWN {
+        game.text(text, 634.0, 462.0, 10.0, Align::Right, Color::new(1.0, 0.85, 0.4, 1.0));
+    } else {
+        *word = None;
+    }
 }
 
 fn write(game: Game, heard: &Heard) {

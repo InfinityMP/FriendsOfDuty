@@ -66,12 +66,30 @@ pub struct NetplayScore {
     pub size: u32,
     pub place: u32,
     pub score: i64,
+    pub also: [i64; 4],
     pub when: i64,
     pub name: [u8; 48],
     pub id: [u8; 64],
     pub info: [u8; 64],
     pub info_size: u32,
     pub me: u32,
+}
+
+impl NetplayScore {
+    pub fn new(score: i64, also: i64) -> NetplayScore {
+        NetplayScore {
+            size: size_of::<NetplayScore>() as u32,
+            place: 0,
+            score,
+            also: [also, 0, 0, 0],
+            when: 0,
+            name: [0; 48],
+            id: [0; 64],
+            info: [0; 64],
+            info_size: 0,
+            me: 0,
+        }
+    }
 }
 
 #[repr(C)]
@@ -93,6 +111,7 @@ pub struct NetplayGame {
     pub send: Option<unsafe extern "C" fn(*mut c_void, *const u8, u32, NetplayAddress) -> c_int>,
     pub join_server: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
     pub scores_found: Option<unsafe extern "C" fn(*mut c_void, u32, *const NetplayScore, u32, u32)>,
+    pub counted: Option<unsafe extern "C" fn(*mut c_void, *const c_char, c_int)>,
 }
 
 pub type Inbound =
@@ -124,5 +143,6 @@ pub struct NetplayProvider {
 // As a C compiler lays them out.
 const _: () = {
     assert!(size_of::<NetplayRoom>() == 48 && size_of::<NetplayPlayer>() == 120);
-    assert!(size_of::<NetplayGame>() == 112 && size_of::<NetplayProvider>() == 144);
+    assert!(size_of::<NetplayGame>() == 120 && size_of::<NetplayProvider>() == 144);
+    assert!(size_of::<NetplayScore>() == 240);
 };

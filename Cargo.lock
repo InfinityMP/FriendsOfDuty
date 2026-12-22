@@ -1315,6 +1315,7 @@ name = "fod-netplay"
 version = "0.1.2"
 dependencies = [
  "fod-plugin",
+ "getrandom 0.3.4",
  "libloading",
  "miniz_oxide 0.8.9",
 ]

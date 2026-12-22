@@ -35,7 +35,13 @@ fod_duel_join()
 	wait 2;
 	self notify("menuresponse", game["menu_team"], "allies");
 	wait 1;
-	self notify("menuresponse", game["menu_weapon_allies"], "m1garand_mp");
+	// A map takes only the weapons of its own army.
+	rifle = "m1garand_mp";
+	if(game["allies"] == "british")
+		rifle = "enfield_mp";
+	else if(game["allies"] == "russian")
+		rifle = "mosin_nagant_mp";
+	self notify("menuresponse", game["menu_weapon_allies"], rifle);
 }
 "#;
 /// How often somebody is shot, in milliseconds of the match's clock.
