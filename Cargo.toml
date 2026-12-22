@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/fod-container", "crates/fod-ppu", "crates/fod-exporter", "crates/fod-lab", "crates/fod-codegen", "crates/fod-runtime", "crates/fod-net", "crates/fod-overlay", "crates/fod-render", "crates/fod-game", "crates/fod-launcher", "crates/fod-update", "crates/fod-updater", "crates/fod-plugin", "crates/fod-mods", "crates/fod-records", "crates/fod-icon", "mods/probe", "mods/duel", "mods/united-offensive", "mods/infinity"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
