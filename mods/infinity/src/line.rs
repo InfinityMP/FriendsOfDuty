@@ -48,7 +48,7 @@ const ASSEMBLY: Duration = Duration::from_secs(2);
 /// Numbers of datagrams that may come late, behind the highest.
 const WINDOW: u64 = 1024;
 
-fn random<const N: usize>() -> [u8; N] {
+pub(crate) fn random<const N: usize>() -> [u8; N] {
     let mut b = [0; N];
     getrandom::fill(&mut b).expect("the system gives random numbers");
     b

@@ -1,5 +1,5 @@
-//! The one SQLite file: each player's career on each board, as their game last told it, and what they gained each time,
-//! for the boards of a month.
+//! The one SQLite file: each player's career on each board, the sum of the matches that counted, and what each of them
+//! gave, for the boards of a month.
 //!
 //! Of a player it holds the gamertag and their kills and deaths. No address, no PIN, no account.
 
@@ -31,7 +31,7 @@ CREATE INDEX IF NOT EXISTS gains_month ON gains(board, at);
 CREATE INDEX IF NOT EXISTS gains_player ON gains(key);
 ";
 
-/// The most kills or deaths one record may add: more than a long match gives.
+/// The most kills or deaths one match may give: more than a long match gives.
 pub const MOST_GAINED: u64 = 500;
 /// The most a career may hold.
 pub const MOST: u64 = 100_000_000;
@@ -103,9 +103,9 @@ impl Store {
         Ok(Store { db })
     }
 
-    /// Keeps a player's career as their game tells it: it only grows, and by at most [`MOST_GAINED`] at once. The rank
-    /// it has now.
-    pub fn record(&mut self, board: u32, name: &str, kills: u64, deaths: u64, now: u64) -> Result<u32> {
+    /// Adds what a match that counted gave a player: at most [`MOST_GAINED`] of each, and a career holds at most
+    /// [`MOST`]. The rank it has now.
+    pub fn add(&mut self, board: u32, name: &str, kills: u64, deaths: u64, now: u64) -> Result<u32> {
         let key = name.to_lowercase();
         let t = self.db.transaction()?;
         let old: Option<(u64, u64)> = t
@@ -114,8 +114,7 @@ impl Store {
             })
             .optional()?;
         let (was_kills, was_deaths) = old.unwrap_or((0, 0));
-        let gained = |now: u64, was: u64| now.saturating_sub(was).min(MOST_GAINED);
-        let (more_kills, more_deaths) = (gained(kills, was_kills), gained(deaths, was_deaths));
+        let (more_kills, more_deaths) = (kills.min(MOST_GAINED), deaths.min(MOST_GAINED));
         let (kills, deaths) = ((was_kills + more_kills).min(MOST), (was_deaths + more_deaths).min(MOST));
         t.execute(
             "INSERT INTO careers (board, key, name, kills, deaths, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -266,12 +265,12 @@ mod tests {
     #[test]
     fn careers_grow_and_rank() {
         let mut s = Store::in_memory().unwrap();
-        assert_eq!(s.record(0, "Ann", 10, 4, NOW).unwrap(), 1);
-        assert_eq!(s.record(0, "Bob", 30, 9, NOW + 1).unwrap(), 1);
-        assert_eq!(s.record(0, "Cid", 10, 2, NOW + 2).unwrap(), 2);
-        // A career never shrinks, and grows by a bounded amount at once.
-        assert_eq!(s.record(0, "ann", 5, 1, NOW + 3).unwrap(), 2);
-        s.record(0, "Dee", 100_000, 0, NOW + 4).unwrap();
+        assert_eq!(s.add(0, "Ann", 6, 3, NOW).unwrap(), 1);
+        assert_eq!(s.add(0, "Bob", 30, 9, NOW + 1).unwrap(), 1);
+        assert_eq!(s.add(0, "Cid", 10, 2, NOW + 2).unwrap(), 2);
+        // Each match adds to the career, by a bounded amount.
+        assert_eq!(s.add(0, "ann", 4, 1, NOW + 3).unwrap(), 2);
+        s.add(0, "Dee", 100_000, 0, NOW + 4).unwrap();
         let rows = s.range(0, 1, 10).unwrap();
         let seen: Vec<_> = rows.iter().map(|r| (r.place, r.rank, r.name.as_str(), r.kills, r.deaths)).collect();
         assert_eq!(seen, [(1, 1, "Dee", 500, 0), (2, 2, "Bob", 30, 9), (3, 3, "Cid", 10, 2), (4, 3, "ann", 10, 4)]);

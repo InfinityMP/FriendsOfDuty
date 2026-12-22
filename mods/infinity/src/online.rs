@@ -11,6 +11,7 @@ use crate::http::{Http, Method, QUICK};
 use crate::identity::{Session, Trouble};
 use crate::line::{self, Hello, Line, Papers, Refusal, RoomKey};
 use crate::listing::Listed;
+use crate::scoreboard::{self, Board};
 use crate::token::{self, Bad, Keyring, Player};
 use crate::{GAME, listing, note, status};
 use fod_plugin::rooms::{Address, Inbound, Provider, ROOM_HIDDEN, Room, ScoreAnswer, ScoreAsk, ScoreRow};
@@ -53,6 +54,13 @@ const INVITATIONS: usize = 8;
 const ABANDONED: Duration = Duration::from_secs(120);
 /// How many friends the menu shows.
 pub const FRIENDS_SHOWN: usize = 8;
+/// How long after a match ends its final scoreboard may be reported: the game records the match ten seconds after.
+const BOARD_FRESH: Duration = Duration::from_secs(120);
+/// How often, and for how long, the leaderboards are asked what became of the player's line in a match.
+const VERDICT_EVERY: Duration = Duration::from_secs(4);
+const VERDICT_FOR: Duration = Duration::from_secs(180);
+/// What the player is told when a match they played does not count.
+pub const DID_NOT_COUNT: &str = "This match didn't count: the players didn't agree on the final score.";
 
 /// What the mod needs of the world outside: the game's socket and rooms, and Beholder.
 pub trait Outside: Send + Sync + 'static {
@@ -88,7 +96,12 @@ enum Job {
     Invitations,
     /// What the player's friends see them do: in the room with this code, or nothing.
     Activity(Option<String>),
-    Score(u32, ScoreAsk),
+    /// What the game asks of the leaderboards, for the player with this name.
+    Score(u32, ScoreAsk, String),
+    /// A match's final scoreboard, by the match's id, on this board.
+    Report(String, u32, Vec<scoreboard::Line>),
+    /// What became of the player's line in the match with this id.
+    Verdict(String),
 }
 
 enum Outcome {
@@ -97,6 +110,15 @@ enum Outcome {
     Friends(Vec<String>),
     Invitations(Vec<Invitation>),
     Scored(u32, ScoreAnswer),
+    /// The leaderboards' word on the player's line in a match: `{"state": "waiting" | "counted" | "refused", ...}`.
+    Verdict(String, Result<Value, String>),
+}
+
+/// A match reported, while the player waits to hear what became of it.
+struct Awaited {
+    id: String,
+    next: Instant,
+    until: Instant,
 }
 
 /// A friend asks the player into their room.
@@ -194,6 +216,9 @@ struct State {
     /// Answers for the leaderboards, by ticket (None while there is none yet), and since when it is asked.
     scores: HashMap<u32, (Option<ScoreAnswer>, Instant)>,
     tickets: u32,
+    /// The last match's final scoreboard, and when it came: reported when the game records the match.
+    final_board: Option<(Board, Instant)>,
+    awaited: Option<Awaited>,
 }
 
 impl State {
@@ -277,23 +302,15 @@ fn score_row(r: &Value) -> Option<ScoreRow> {
     })
 }
 
-/// Asks the leaderboards, and reads their answer.
-fn ask_records(records: &Records, session: &Session, ask: ScoreAsk) -> ScoreAnswer {
+/// Asks the leaderboards, and reads their answer. What the game records of the player's career goes nowhere: a match
+/// counts by its final scoreboard, which every player's game reports ([`report_match`]). The game hears the player's
+/// rank as it is.
+fn ask_records(records: &Records, ask: ScoreAsk, name: &str) -> ScoreAnswer {
     let url = |path: &str| format!("{}{path}", records.url);
     let reply = match &ask {
-        ScoreAsk::Record { board, score, info } => {
-            let token = match session.token_for(&records.url) {
-                Ok(t) => t,
-                Err(t) => {
-                    note(&format!("no token for the leaderboards: {}", t.words()));
-                    return ScoreAnswer::Failed;
-                }
-            };
-            let deaths = info.get(..4).map_or(0, |d| u32::from_be_bytes(d.try_into().unwrap_or_default()));
-            let body = json!({"board": board, "kills": (*score).max(0), "deaths": deaths}).to_string();
-            let auth = format!("Bearer {token}");
-            let headers = [("Authorization", auth.as_str())];
-            records.http.send(Method::Post, &url("/v1/scores"), &headers, Some(body.as_bytes()), QUICK)
+        ScoreAsk::Record { board, .. } => {
+            let path = format!("/v1/boards/{board}/players?names={name}");
+            records.http.send(Method::Get, &url(&path), &[], None, QUICK)
         }
         ScoreAsk::Range { board, first, count } => {
             let path = format!("/v1/boards/{board}?first={first}&count={count}");
@@ -320,7 +337,7 @@ fn ask_records(records: &Records, session: &Session, ask: ScoreAsk) -> ScoreAnsw
         }
     };
     match ask {
-        ScoreAsk::Record { .. } => ScoreAnswer::Recorded { rank: body["rank"].as_u64().unwrap_or(0) as u32 },
+        ScoreAsk::Record { .. } => ScoreAnswer::Recorded { rank: body["rows"][0]["rank"].as_u64().unwrap_or(0) as u32 },
         ScoreAsk::Range { .. } => {
             let rows = body["rows"].as_array().into_iter().flatten().filter_map(score_row).map(Some).collect();
             ScoreAnswer::Rows { rows, total: body["total"].as_u64().unwrap_or(0) as u32 }
@@ -331,6 +348,41 @@ fn ask_records(records: &Records, session: &Session, ask: ScoreAsk) -> ScoreAnsw
             let rows = names.iter().map(|n| given.iter().find(|r| r.name.eq_ignore_ascii_case(n)).cloned()).collect();
             ScoreAnswer::Rows { rows, total: body["total"].as_u64().unwrap_or(0) as u32 }
         }
+    }
+}
+
+/// Sends the leaderboards a match's final scoreboard. Their answer is what became of the player's line so far.
+fn report_match(
+    records: &Records,
+    session: &Session,
+    id: &str,
+    board: u32,
+    lines: &[scoreboard::Line],
+) -> Result<Value, String> {
+    let token = session.token_for(&records.url).map_err(|t| format!("no token for the leaderboards: {}", t.words()))?;
+    let lines: Vec<Value> =
+        lines.iter().map(|l| json!({"name": l.name, "kills": l.kills, "deaths": l.deaths})).collect();
+    let body = json!({"match": id, "board": board, "lines": lines}).to_string();
+    let auth = format!("Bearer {token}");
+    let url = format!("{}/v1/matches", records.url);
+    let reply =
+        records.http.send(Method::Post, &url, &[("Authorization", auth.as_str())], Some(body.as_bytes()), QUICK);
+    answered(reply)
+}
+
+/// What became of the player's line in a match.
+fn ask_verdict(records: &Records, session: &Session, id: &str) -> Result<Value, String> {
+    let token = session.token_for(&records.url).map_err(|t| format!("no token for the leaderboards: {}", t.words()))?;
+    let auth = format!("Bearer {token}");
+    let url = format!("{}/v1/matches/{id}", records.url);
+    answered(records.http.send(Method::Get, &url, &[("Authorization", auth.as_str())], None, QUICK))
+}
+
+fn answered(reply: Result<crate::http::Reply, String>) -> Result<Value, String> {
+    match reply {
+        Ok(r) if r.ok() => Ok(r.body),
+        Ok(r) => Err(format!("the leaderboards said no: {} ({})", r.status, r.code())),
+        Err(e) => Err(format!("the leaderboards cannot be reached: {e}")),
     }
 }
 
@@ -388,9 +440,13 @@ fn work(job: Job, session: &Session, ring: &Keyring, records: Option<&Records>) 
             }
             return None;
         }
-        Job::Score(ticket, ask) => {
-            Outcome::Scored(ticket, records.map_or(ScoreAnswer::Failed, |r| ask_records(r, session, ask)))
+        Job::Score(ticket, ask, name) => {
+            Outcome::Scored(ticket, records.map_or(ScoreAnswer::Failed, |r| ask_records(r, ask, &name)))
         }
+        Job::Report(id, board, lines) => {
+            Outcome::Verdict(id.clone(), report_match(records?, session, &id, board, &lines))
+        }
+        Job::Verdict(id) => Outcome::Verdict(id.clone(), ask_verdict(records?, session, &id)),
     })
 }
 
@@ -485,6 +541,43 @@ impl Online {
         // Answers the game no longer waits for.
         s.scores.retain(|_, (_, since)| now.duration_since(*since) < ABANDONED);
         self.tell_activity(s);
+        self.ask_verdict(s, now);
+    }
+
+    /// Asks again what became of the player's line in the match reported, until the leaderboards decide.
+    fn ask_verdict(&self, s: &mut State, now: Instant) {
+        let Some(a) = &mut s.awaited else { return };
+        if now >= a.until {
+            note("the leaderboards did not say in time what became of the match");
+            s.awaited = None;
+        } else if now >= a.next {
+            a.next = now + VERDICT_EVERY;
+            self.ask(Job::Verdict(a.id.clone()));
+        }
+    }
+
+    /// The final scoreboard of the match that just ended, from the host's game, or ours as the host.
+    pub fn final_board(&self, board: Board) {
+        note(&format!("the match is over: a final scoreboard of {} players", board.lines.len()));
+        self.lock().final_board = Some((board, Instant::now()));
+    }
+
+    /// Reports the final scoreboard of the match the game records, if the player is on it. The game also records a
+    /// match the player leaves, which has no final scoreboard: nothing is reported then.
+    fn report(&self, s: &mut State, board: u32) {
+        let fresh = s.final_board.take().filter(|(_, at)| at.elapsed() < BOARD_FRESH);
+        let Some((b, _)) = fresh else {
+            note("the match is recorded with no final scoreboard: it is not reported");
+            return;
+        };
+        if !b.lines.iter().any(|l| l.name.eq_ignore_ascii_case(&self.name)) {
+            note("the player is not on the match's final scoreboard: it is not reported");
+            return;
+        }
+        let (id, now) = (b.id_text(), Instant::now());
+        note(&format!("the match's final scoreboard goes to the leaderboards, as match {id}"));
+        s.awaited = Some(Awaited { id: id.clone(), next: now + VERDICT_EVERY, until: now + VERDICT_FOR });
+        self.ask(Job::Report(id, board, b.lines));
     }
 
     /// The same, from the menus.
@@ -830,6 +923,36 @@ impl Online {
                     slot.0 = Some(answer);
                 }
             }
+            Outcome::Verdict(id, answer) => {
+                if s.awaited.as_ref().is_none_or(|a| a.id != id) {
+                    return;
+                }
+                let v = match answer {
+                    Ok(v) => v,
+                    Err(e) => {
+                        note(&format!("what became of the match on the leaderboards is not known: {e}"));
+                        s.awaited = None;
+                        return;
+                    }
+                };
+                match v["state"].as_str().unwrap_or_default() {
+                    "waiting" => {}
+                    "counted" => {
+                        let (kills, deaths, rank) = (&v["kills"], &v["deaths"], &v["rank"]);
+                        note(&format!("the match counts: {kills} kills and {deaths} deaths, rank {rank}"));
+                        s.awaited = None;
+                    }
+                    "refused" => {
+                        note("the match does not count: the players did not agree on the final score");
+                        status(DID_NOT_COUNT);
+                        s.awaited = None;
+                    }
+                    other => {
+                        note(&format!("the leaderboards said something new of the match: {}", crate::clean(other, 40)));
+                        s.awaited = None;
+                    }
+                }
+            }
         }
     }
 }
@@ -969,7 +1092,10 @@ impl Provider for Online {
         s.tickets = s.tickets % 0xFFFF + 1;
         let ticket = s.tickets;
         s.scores.insert(ticket, (None, Instant::now()));
-        self.ask(Job::Score(ticket, ask));
+        if let ScoreAsk::Record { board, .. } = &ask {
+            self.report(&mut s, *board);
+        }
+        self.ask(Job::Score(ticket, ask, self.name.clone()));
         Some(ticket)
     }
 

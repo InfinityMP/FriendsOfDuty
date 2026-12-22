@@ -12,7 +12,7 @@ Infinity:
 - the game's **friends** are the player's Infinity friends: the lobby's Invite Friends sends them an invitation, and an
   invitation from one of them shows on the menus, ready to join;
 - the game's **leaderboards** are Friends of Duty's own on Infinity (`fod-records`), kept from ranked matches as the
-  console kept them;
+  console kept them, and a match counts only when its players' games agree on the final scoreboard;
 - a room has a short **code**, which friends see in the player's Infinity presence and the Infinity Launcher lists, and
   a game the Launcher starts with one goes into that room.
 
@@ -67,10 +67,25 @@ Provider. An invitation that comes in shows on the menus, from whom, and Join ta
 answers the game's next search with that room only, so it goes through the game's own Player Match.
 
 **Leaderboards.** The console kept a player's career on its servers from ranked matches: kills as the score, and
-deaths beside them. The mod keeps it on Friends of Duty's records server (`crates/fod-records`), with a token of the
-player's whose audience is that server, so nobody can post for another. The game's Leaderboards menu reads it back:
-everybody, the player's friends, and the player's own place. The server takes no score lower than a player's last, and
-no more than 500 kills from one match.
+deaths beside them. The mod keeps it on Friends of Duty's records server (`crates/fod-records`), and a match counts only
+when its players agree on it:
+
+1. When a match is over (its players move as in the intermission), the host's mod gives it a random id and sends the
+   final scoreboard, every player's score and deaths, to the mod on each player's game, in the game's own commands.
+2. When the game records the ranked match, ten seconds later, each player's mod reports that scoreboard to the records
+   server (`POST /v1/matches`), with a token of the player's whose audience is that server. A game that leaves before
+   the end has no final scoreboard, and reports nothing.
+3. The server waits until everybody on the scoreboard has reported, or 90 seconds. A player's line counts only when more
+   than half of the other players who reported give the same numbers: their own report never counts for it, and in a
+   match of two the other's is enough. Only players the other reports name have a say.
+4. Each mod asks what became of its player's line (`GET /v1/matches/<id>`). One that did not count says so on the
+   menus: "This match didn't count: the players didn't agree on the final score."
+
+So a game changed to report more kills for its own player gains nothing. The host's game keeps the score, as it always
+did, so a host's game changed to give everybody the same false numbers would still be believed. The server keeps the
+scoreboards in memory only, until a few minutes after the match is decided, and adds what counted to each career: no
+more than 500 kills or deaths from one match. The game's Leaderboards menu reads the careers back: everybody, the
+player's friends, and the player's own place.
 
 A ranked match waited for half of the room's places to be ready, four of eight. With the mod it begins once two
 players are ready, as a Player Match does: a leaderboard should not need more players than are on at one time. That is

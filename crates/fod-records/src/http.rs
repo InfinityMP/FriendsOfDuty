@@ -2,7 +2,8 @@
 //!
 //! Adapted from Overbright's `ob-records` (GPL-3.0-or-later).
 
-use crate::store::{MOST, Row, Store};
+use crate::matches::{self, Board, Line, Matches, Refusal, Verdict};
+use crate::store::{MOST_GAINED, Row, Store};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -27,6 +28,8 @@ const REFILL: Duration = Duration::from_secs(6);
 const BOARDS: u32 = 4;
 /// The most rows or names asked at once.
 const MOST_ROWS: u32 = 100;
+/// How often matches are looked at, to decide those whose time has come.
+const DECIDE_EVERY: Duration = Duration::from_secs(1);
 
 pub fn unix() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -38,6 +41,7 @@ pub struct App {
     /// This server's public address: what the tokens are for.
     url: String,
     buckets: Mutex<HashMap<String, (f64, Instant)>>,
+    matches: Mutex<Matches>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -66,6 +70,7 @@ impl App {
             keys: Keyring::new(identity),
             url: url.trim().trim_end_matches('/').into(),
             buckets: Mutex::default(),
+            matches: Mutex::default(),
         })
     }
 
@@ -118,7 +123,8 @@ impl App {
 
     pub fn router(self: Arc<App>) -> Router {
         Router::new()
-            .route("/v1/scores", post(record))
+            .route("/v1/matches", post(report))
+            .route("/v1/matches/{id}", get(verdict))
             .route("/v1/players/{name}", get(player))
             .route("/v1/boards/month", get(month))
             .route("/v1/boards/{board}", get(range))
@@ -137,9 +143,57 @@ pub fn serve(
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     rt.block_on(async {
         l.set_nonblocking(true)?;
+        let deciding = tokio::spawn(decide_every(app.clone()));
         let service = app.router().into_make_service_with_connect_info::<SocketAddr>();
-        axum::serve(tokio::net::TcpListener::from_std(l)?, service).with_graceful_shutdown(stop).await
+        let served = axum::serve(tokio::net::TcpListener::from_std(l)?, service).with_graceful_shutdown(stop).await;
+        deciding.abort();
+        served
     })
+}
+
+/// Decides the matches whose time has come, and writes down the lines that count.
+async fn decide_every(app: Arc<App>) {
+    let mut every = tokio::time::interval(DECIDE_EVERY);
+    loop {
+        every.tick().await;
+        let due = lock(&app.matches).due(Instant::now());
+        for d in due {
+            let (board, counted) = (d.board, d.counted);
+            let written = with_store(app.clone(), move |s| {
+                let mut verdicts = HashMap::new();
+                for (key, l) in &counted {
+                    // A line that cannot be written does not count either.
+                    let verdict = match s.add(board, &l.name, l.kills, l.deaths, unix()) {
+                        Ok(_) => Verdict::Counted { kills: l.kills, deaths: l.deaths, rank: 0 },
+                        Err(e) => {
+                            log::error!("store: {e}");
+                            Verdict::Refused
+                        }
+                    };
+                    verdicts.insert(key.clone(), verdict);
+                }
+                // The ranks once the whole match is written.
+                let names: Vec<String> = counted.keys().cloned().collect();
+                for (key, row) in names.iter().zip(s.players(board, &names)?) {
+                    if let (Some(Verdict::Counted { rank, .. }), Some(row)) = (verdicts.get_mut(key), row) {
+                        *rank = row.rank;
+                    }
+                }
+                Ok(verdicts)
+            })
+            .await;
+            let mut verdicts = written.unwrap_or_default();
+            for key in d.refused {
+                verdicts.insert(key, Verdict::Refused);
+            }
+            log::info!("a match decided: {} of its lines count", verdicts.values().filter(|v| counts(v)).count());
+            lock(&app.matches).decided(&d.id, verdicts, Instant::now());
+        }
+    }
+}
+
+fn counts(v: &Verdict) -> bool {
+    matches!(v, Verdict::Counted { .. })
 }
 
 /// The store's work, off the threads that serve connections.
@@ -156,26 +210,83 @@ fn board(n: u32) -> Result<u32, No> {
 }
 
 #[derive(Deserialize)]
-struct Score {
-    #[serde(default)]
-    board: u32,
+struct ScoreLine {
+    name: String,
     kills: u64,
     deaths: u64,
 }
 
-async fn record(State(app): State<Arc<App>>, head: HeaderMap, body: axum::body::Bytes) -> Result<Response, No> {
+/// A player's report of a match: its id, made by the host's game, and its whole final scoreboard.
+#[derive(Deserialize)]
+struct Report {
+    #[serde(rename = "match")]
+    id: String,
+    #[serde(default)]
+    board: u32,
+    lines: Vec<ScoreLine>,
+}
+
+/// 32 hexadecimal digits in lower case.
+fn match_id(id: &str) -> Result<&str, No> {
+    let good = id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if good { Ok(id) } else { Err(No(StatusCode::BAD_REQUEST, "MATCH")) }
+}
+
+fn answer(v: &Verdict) -> Response {
+    Json(match v {
+        Verdict::Waiting => json!({"state": "waiting"}),
+        Verdict::Counted { kills, deaths, rank } => {
+            json!({"state": "counted", "kills": kills, "deaths": deaths, "rank": rank})
+        }
+        Verdict::Refused => json!({"state": "refused"}),
+    })
+    .into_response()
+}
+
+/// `{"match": "<32 hex digits>", "board": 0, "lines": [{"name": "Ann", "kills": 3, "deaths": 2}, ...]}`: the
+/// sender's own line must be on it.
+async fn report(State(app): State<Arc<App>>, head: HeaderMap, body: axum::body::Bytes) -> Result<Response, No> {
     let who = app.who(&head)?;
     if !app.allowed(&who.to_lowercase()) {
         let wait = [(header::RETRY_AFTER, "10")];
         return Ok((wait, No(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED")).into_response());
     }
-    let s: Score = serde_json::from_slice(&body).map_err(|_| No(StatusCode::BAD_REQUEST, "BODY"))?;
-    let b = board(s.board)?;
-    if s.kills > MOST || s.deaths > MOST {
-        return Err(No(StatusCode::BAD_REQUEST, "TOO_MUCH"));
+    let r: Report = serde_json::from_slice(&body).map_err(|_| No(StatusCode::BAD_REQUEST, "BODY"))?;
+    let (id, b) = (match_id(&r.id)?, board(r.board)?);
+    if r.lines.is_empty() || r.lines.len() > matches::MOST_LINES {
+        return Err(No(StatusCode::BAD_REQUEST, "LINES"));
     }
-    let rank = with_store(app, move |st| st.record(b, &who, s.kills, s.deaths, unix())).await?;
-    Ok(Json(json!({"rank": rank})).into_response())
+    let mut lines = Board::new();
+    for l in r.lines {
+        if !fod_infinity::account::name_ok(&l.name) {
+            return Err(No(StatusCode::BAD_REQUEST, "LINES"));
+        }
+        if l.kills > MOST_GAINED || l.deaths > MOST_GAINED {
+            return Err(No(StatusCode::BAD_REQUEST, "TOO_MUCH"));
+        }
+        let line = Line { name: l.name.clone(), kills: l.kills, deaths: l.deaths };
+        if lines.insert(l.name.to_lowercase(), line).is_some() {
+            return Err(No(StatusCode::BAD_REQUEST, "LINES"));
+        }
+    }
+    if !lines.contains_key(&who.to_lowercase()) {
+        return Err(No(StatusCode::BAD_REQUEST, "NOT_IN_MATCH"));
+    }
+    match lock(&app.matches).report(id, b, &who, lines, Instant::now()) {
+        Ok(v) => Ok(answer(&v)),
+        Err(Refusal::OtherBoard) => Err(No(StatusCode::BAD_REQUEST, "OTHER_BOARD")),
+        Err(Refusal::Busy) => {
+            let wait = [(header::RETRY_AFTER, "30")];
+            Ok((wait, No(StatusCode::SERVICE_UNAVAILABLE, "BUSY")).into_response())
+        }
+    }
+}
+
+/// What became of the asker's line in a match: waiting, counted (with what it gave, and the rank now) or refused.
+async fn verdict(State(app): State<Arc<App>>, Path(id): Path<String>, head: HeaderMap) -> Result<Response, No> {
+    let who = app.who(&head)?;
+    let v = lock(&app.matches).verdict(match_id(&id)?, &who);
+    v.map(|v| answer(&v)).ok_or(No(StatusCode::NOT_FOUND, "NO_MATCH"))
 }
 
 fn number(q: &HashMap<String, String>, k: &str, otherwise: u32) -> u32 {

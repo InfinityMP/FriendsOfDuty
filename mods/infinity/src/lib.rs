@@ -13,13 +13,17 @@ pub mod identity;
 pub mod line;
 pub mod listing;
 pub mod online;
+pub mod scoreboard;
 pub mod token;
 
 use fod_plugin::rooms::{Address, Network, Room};
-use fod_plugin::{Align, Color, Game, Level, events};
+use fod_plugin::{Align, Color, Game, Level, NOBODY, StateField, events};
 use online::{FRIENDS_SHOWN, Online, Outside, Records};
+use scoreboard::{Board, Gathering};
 use sha2::{Digest, Sha256};
+use std::cell::{Cell, RefCell};
 use std::net::SocketAddrV4;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -54,6 +58,8 @@ const CVAR_INT: u32 = 0x8_7890;
 const RANKED_READY: [u32; 3] = [0x18_EAF0, 0x18_ECB4, 0x18_ECDC];
 /// How many ready players a Ranked Match on Infinity begins with, where the game asked for four of eight.
 const RANKED_LEAST: i64 = 2;
+/// How players move once a match is over and its scoreboard final (the game's `PM_INTERMISSION`).
+const INTERMISSION: i32 = 5;
 
 /// An Identity Provider's address as the account store and the tokens are compared by: no trailing slash, no
 /// `#identity` tag, lower case, and the official one under its first name.
@@ -70,8 +76,8 @@ pub fn clean(text: &str, max: usize) -> String {
 
 /// Lines for the log, from any thread: the game's main thread writes them.
 static NOTES: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// A word for the player, and since when.
-static STATUS: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// A word for the player, and since when it is shown: it may come while they play, and wait for the menus.
+static STATUS: Mutex<Option<(String, Option<Instant>)>> = Mutex::new(None);
 
 pub(crate) fn note(text: &str) {
     let mut n = NOTES.lock().unwrap_or_else(|e| e.into_inner());
@@ -82,7 +88,7 @@ pub(crate) fn note(text: &str) {
 
 /// Shows the player a word on the menus for a while; an empty one takes the last away.
 pub(crate) fn status(text: &str) {
-    let word = (!text.is_empty()).then(|| (text.to_string(), Instant::now()));
+    let word = (!text.is_empty()).then(|| (text.to_string(), None));
     *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = word;
 }
 
@@ -191,6 +197,7 @@ fn load(game: Game) -> Result<(), String> {
     game.log(&format!("playing online on Infinity as {}, version {version}, {mode_name}", player.name));
     menus(game, &online);
     ranked(game);
+    scoreboards(game, &online);
     let join = std::env::var(JOIN_VAR).ok().and_then(|c| listing::read_code(&c));
     let joining = Arc::new(Mutex::new(join));
     game.after(events::FRAME, move |_| write_notes(game));
@@ -211,6 +218,52 @@ fn ranked(game: Game) {
     });
     if !hooked {
         game.log_as(Level::Warning, "ranked matches still wait for half of the room");
+    }
+}
+
+/// A match counts on the leaderboards when its players agree on it: when it is over, the host's game sends the final
+/// scoreboard to every player's, and each reports it when the game records the match.
+fn scoreboards(game: Game, online: &Arc<Online>) {
+    // Whether this map's scoreboard went out.
+    let sent = Rc::new(Cell::new(false));
+    let s = sent.clone();
+    game.after(events::MAP_START, move |_| s.set(false));
+    let o = online.clone();
+    game.after(events::SERVER_FRAME, move |_| {
+        if sent.get() || !game.hosting() {
+            return;
+        }
+        let players: Vec<_> = game.all_players().collect();
+        let moving = |p| game.state(p).map(|s| s.int(StateField::MoveType));
+        if !players.iter().any(|&p| moving(p) == Some(INTERMISSION)) {
+            return;
+        }
+        sent.set(true);
+        let number = |n: i32| n.clamp(0, i32::from(u16::MAX)) as u16;
+        let line_of = |p| {
+            let ((score, deaths), name) = (game.score(p)?, game.player_name(p));
+            let l = scoreboard::Line { name, kills: number(score), deaths: number(deaths) };
+            account::name_ok(&l.name).then_some(l)
+        };
+        let playing = players.into_iter().filter(|&p| game.team(p) != "spectator");
+        let lines = playing.filter_map(line_of).take(scoreboard::MOST_LINES).collect();
+        let board = Board { id: line::random(), lines };
+        if !board.parts().iter().all(|part| game.send_to_player(NOBODY, part)) {
+            game.log_as(Level::Warning, "the match's final scoreboard did not reach every player");
+        }
+        o.final_board(board);
+    });
+    let (gathering, o) = (RefCell::new(Gathering::default()), online.clone());
+    let heard = game.on_message(move |_, data| {
+        // On the host, its own players' games send nothing of the kind.
+        if !game.hosting()
+            && let Some(board) = gathering.borrow_mut().take(data)
+        {
+            o.final_board(board);
+        }
+    });
+    if !heard {
+        game.log_as(Level::Warning, "final scoreboards cannot be heard: matches will not count on the leaderboards");
     }
 }
 
@@ -292,8 +345,11 @@ fn draw(game: Game, online: &Online, joining: &Mutex<Option<String>>) {
         game.open_menu("infinity_invite");
     }
     game.text(CREDIT, 634.0, 474.0, 8.0, Align::Right, Color::new(0.75, 0.75, 0.75, 0.8));
-    let word = STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some((text, _)) = word.filter(|w| w.1.elapsed() < SHOWN) {
+    let word = match &mut *STATUS.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some((text, since)) => (since.get_or_insert_with(Instant::now).elapsed() < SHOWN).then(|| text.clone()),
+        None => None,
+    };
+    if let Some(text) = word {
         let shown = format!("Infinity: {text}");
         game.text(&shown, 634.0, 462.0, 10.0, Align::Right, Color::new(1.0, 0.85, 0.4, 1.0));
     }
