@@ -76,9 +76,16 @@ fn places() -> Vec<PathBuf> {
     out
 }
 
-/// A game somebody has already made, when the settings name none: beside the launcher, or where we would put one.
+/// The folder of the Recomp Launcher (such as the Infinity Launcher) that started us, where it sets the game up and
+/// keeps it: the exporter's `--out={data}`.
+pub fn launchers_data() -> Option<PathBuf> {
+    std::env::var_os("RECOMPLAUNCHER_DATA").filter(|d| !d.is_empty()).map(PathBuf::from)
+}
+
+/// A game somebody has already made, when the settings name none: the one of the launcher that started us, beside
+/// this launcher, or where we would put one.
 pub fn a_game() -> Option<PathBuf> {
-    let mut places = Vec::new();
+    let mut places: Vec<PathBuf> = launchers_data().into_iter().collect();
     if let Some(folder) = beside() {
         places.push(folder.join("Game"));
         places.push(folder);

@@ -118,7 +118,10 @@ fn run(o: Options) -> Result<(), String> {
     }
     let core = Core::beside()?;
     find::forget_what_is_gone(&mut config.sources);
-    if !config.ready() {
+    // A launcher that started us and set the game up has the game that is meant, whatever our settings name.
+    if let Some(data) = find::launchers_data().filter(|d| config::is_game(d)) {
+        config.game = Some(data);
+    } else if !config.ready() {
         config.game = find::a_game();
     }
 
@@ -204,13 +207,17 @@ struct App {
 }
 
 impl App {
-    /// Where the game goes when it is set up: where it already is, else beside the launcher's own settings.
+    /// Where the game goes when it is set up: where it already is, else where the launcher that started us keeps it,
+    /// else beside this launcher or its settings.
     fn out(&self) -> PathBuf {
         if let Some(out) = &self.out {
             return out.clone();
         }
         if let Some(game) = &self.config.game {
             return game.clone();
+        }
+        if let Some(data) = find::launchers_data() {
+            return data;
         }
         // Beside the launcher when that can be written to, as a Steam Deck's own folder can; else out of the way.
         if let Some(folder) = find::beside()
@@ -607,7 +614,7 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let look = Window::default_attributes()
+        let look = fod_icon::with_icon(Window::default_attributes())
             .with_title("Friends of Duty")
             .with_inner_size(LogicalSize::new(1280, 720))
             .with_min_inner_size(LogicalSize::new(640, 360));

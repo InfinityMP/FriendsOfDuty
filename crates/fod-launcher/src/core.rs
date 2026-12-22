@@ -91,12 +91,16 @@ impl Core {
 
     /// Plays. The game keeps its own options in `user` inside the folder.
     pub fn play(&self, game: &Path, more: &[String]) -> Result<Child, String> {
-        Command::new(&self.game)
-            .arg("--data")
-            .arg(game)
-            .args(more)
-            .spawn()
-            .map_err(|e| format!("{}: {e}", self.game.display()))
+        let mut c = Command::new(&self.game);
+        c.arg("--data").arg(game);
+        // The Infinity Launcher plays the game online, with the Infinity mod that comes with it: started from there,
+        // this launcher plays it the same way.
+        if std::env::var("INFINITY_LAUNCHER").as_deref() == Ok("1")
+            && let Some(online) = self.game.parent().map(|f| f.join("mods").join("infinity")).filter(|f| f.is_dir())
+        {
+            c.arg("--mod").arg(online);
+        }
+        c.args(more).spawn().map_err(|e| format!("{}: {e}", self.game.display()))
     }
 }
 
