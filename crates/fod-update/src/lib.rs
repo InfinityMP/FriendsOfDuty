@@ -289,6 +289,11 @@ pub fn why_not() -> Option<String> {
     if std::env::var_os("container").is_some() || std::env::var_os("FLATPAK_ID").is_some() {
         return Some("it is packaged, so its own packager updates it".into());
     }
+    // The Infinity Launcher and Recomp Launcher install a release they chose, put their manifest beside it, and say so
+    // to what they start: an update of our own would fight theirs.
+    if std::env::var("RECOMPLAUNCHER").as_deref() == Ok("1") || folder.join("recomplauncher.json").is_file() {
+        return Some("the launcher it was installed with updates it".into());
+    }
     let test = folder.join(".fod-can-write");
     match std::fs::write(&test, b"") {
         Ok(()) => {

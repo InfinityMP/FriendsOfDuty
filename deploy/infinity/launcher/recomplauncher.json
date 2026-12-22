@@ -8,19 +8,19 @@
       "id": "pkg",
       "label": "Your Call of Duty Classic package for the PlayStation 3 (NPUB30065, a .pkg file).",
       "help": "Bought on the PlayStation Store, from your own console. It is read once, to make the game's files on this computer: nothing of it is ever sent anywhere.",
-      "formats": [{ "type": "file" }]
+      "formats": [{ "type": "file", "extensions": ["pkg"] }]
     },
     {
       "id": "rap",
       "label": "Your licence for it, from the same console (the .rap file of NPUB30065).",
       "help": "Its name ends in CALLOFDUTYCLSCEN.rap.",
-      "formats": [{ "type": "file" }]
+      "formats": [{ "type": "file", "extensions": ["rap"] }]
     },
     {
       "id": "keys",
-      "label": "The keys of your console (a keys file).",
+      "label": "The keys of your console (a .keys file).",
       "help": "Friends of Duty's docs/KEYS.md tells what is in it.",
-      "formats": [{ "type": "file" }]
+      "formats": [{ "type": "file", "extensions": ["keys"] }]
     }
   ],
   "prepare": {

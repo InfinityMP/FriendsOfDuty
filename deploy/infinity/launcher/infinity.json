@@ -5,6 +5,9 @@
   "name": "Call of Duty Classic",
   "short_name": "CoD Classic",
   "version": "VERSION",
+  "min_launcher": "0.1.15",
+  "about": "The multiplayer of Call of Duty Classic, rebuilt into a program made for your PC and Steam Deck, with no emulator: online on Infinity with rooms, friends, invitations and leaderboards, and United Offensive as a mode. A fan project, not affiliated with Activision, Infinity Ward or Sony.",
+  "credits": "Friends of Duty, built on NobodyPlaysLonelyNow",
   "server_game": "friendsofduty",
   "rooms": { "join": { "FOD_INFINITY_JOIN": "{room}" }, "records": "https://friendsofduty.infinitymp.dev" },
   "tile_seed": "#9",
@@ -14,8 +17,11 @@
   "known_repos": [],
   "protocol": "recomplauncher",
   "front_end": { "program": ["fod-launcher.exe", "fod-launcher"] },
-  "proof": ["fod-game.exe", "fod-game"],
+  "proof": ["fod-game.exe"],
   "version_file": "VERSION",
+  "layouts": [
+    { "proof": ["fod-game"], "done": ["{data}/manifest.json"], "version_file": "VERSION" }
+  ],
   "disk_bytes": 5368709120,
   "setup_minutes": 5,
   "update_rebuilds": false,
