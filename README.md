@@ -147,7 +147,8 @@ the whole of it is put back. It never touches a copy your system's package manag
 | Escape, Backspace | Escape opens the menu | circle |
 | C, Z or Ctrl | crouch, lie down | |
 | Q, E · R · F · V or Shift | lean · reload · use · hit | |
-| 1 to 4, wheel | next or previous weapon | |
+| 1, 2, 3 · 4 or G · 5 | first gun, second gun, pistol · grenade · smoke grenade | |
+| Wheel | next or previous weapon | |
 | Tab | scores | |
 
 **F1**, or START and SELECT together, opens the options: picture, sound, mouse speed (1.00 is the console's own),

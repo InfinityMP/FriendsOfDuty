@@ -80,11 +80,13 @@ const GAME: &[(Key, u8, &str)] = &[
     (Key::Board(K::ShiftLeft), key::SHIFT, "+melee"),
     (Key::Board(K::KeyV), b'v', "+melee"),
     (Key::Board(K::Tab), key::TAB, "+scores"),
-    (Key::Board(K::Digit1), b'1', "weaponslot primary"),
-    (Key::Board(K::Digit2), b'2', "weaponslot primaryb"),
-    (Key::Board(K::Digit3), b'3', "weaponslot pistol"),
-    (Key::Board(K::Digit4), b'4', "weaponslot grenade"),
-    (Key::Board(K::KeyG), b'g', "weaponslot grenade"),
+    // The console's `weaponslot` only goes on to another weapon; these take up the one in that slot.
+    (Key::Board(K::Digit1), b'1', "fod_weaponslot primary"),
+    (Key::Board(K::Digit2), b'2', "fod_weaponslot primaryb"),
+    (Key::Board(K::Digit3), b'3', "fod_weaponslot pistol"),
+    (Key::Board(K::Digit4), b'4', "fod_weaponslot grenade"),
+    (Key::Board(K::KeyG), b'g', "fod_weaponslot grenade"),
+    (Key::Board(K::Digit5), b'5', "fod_weaponslot smokegrenade"),
     // F1 opens our options.
     (Key::Board(K::F3), F3, "vote yes"),
     (Key::Board(K::F4), F4, "vote no"),
@@ -219,6 +221,8 @@ const NAMES: &[(&str, Key)] = &[
     ("crouch", Key::Board(K::KeyC)),
     ("reload", Key::Board(K::KeyR)),
     ("scores", Key::Board(K::Tab)),
+    ("first", Key::Board(K::Digit1)),
+    ("second", Key::Board(K::Digit2)),
     ("pistol", Key::Board(K::Digit3)),
     ("grenade", Key::Board(K::Digit4)),
     ("fire", Key::Mouse(MouseButton::Left)),
@@ -378,5 +382,19 @@ pub fn run() {
             buttons: [buttons as u8, (buttons >> 8) as u8],
             sticks: [stick(look.0), stick(look.1), stick(walk.0), stick(walk.1)],
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_number_keys_take_up_a_slot() {
+        let slot = |k: K| GAME.iter().find(|g| g.0 == Key::Board(k)).map(|g| g.2.split_once(' ').unwrap());
+        let command = fod_mods::slots::COMMAND;
+        let keys = [K::Digit1, K::Digit2, K::Digit3, K::Digit4, K::KeyG, K::Digit5];
+        let slots = ["primary", "primaryb", "pistol", "grenade", "grenade", "smokegrenade"];
+        assert_eq!(keys.map(slot), slots.map(|s| Some((command, s))));
     }
 }

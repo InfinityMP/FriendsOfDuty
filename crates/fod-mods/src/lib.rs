@@ -18,6 +18,8 @@ mod pack;
 #[cfg(feature = "host")]
 mod shape;
 #[cfg(feature = "host")]
+pub mod slots;
+#[cfg(feature = "host")]
 mod sources;
 #[cfg(feature = "host")]
 mod state;

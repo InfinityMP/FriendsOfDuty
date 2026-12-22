@@ -133,6 +133,8 @@ fn start(library: &Path, me: &'static Loaded) -> Result<(), String> {
 
 /// Loads everything the player chose. A mod that fails is left out and told of; without its mode the game does not start.
 pub fn load(w: &Wanted) -> Result<More, String> {
+    // With mods or without: the number keys' command is added then.
+    fod_runtime::game::each_turn(Box::new(turn));
     let choices = Choices::read(w.user);
     let chosen = chosen(w, found(w), &choices)?;
     if chosen.is_empty() {
@@ -179,7 +181,6 @@ pub fn load(w: &Wanted) -> Result<More, String> {
     }
     let live = state::set_live(asked);
     all.hooks.extend(hooks(live));
-    fod_runtime::game::each_turn(Box::new(turn));
     Ok(all)
 }
 
@@ -198,7 +199,10 @@ fn hooks(live: &Live) -> Vec<fod_runtime::hooks::Request> {
 /// Once in every turn of the game's main thread.
 fn turn() {
     static FIRST: std::sync::Once = std::sync::Once::new();
-    FIRST.call_once(tables::add_commands);
+    FIRST.call_once(|| {
+        tables::add_commands();
+        crate::slots::add();
+    });
     tables::run_later();
     sources::turn();
 }
