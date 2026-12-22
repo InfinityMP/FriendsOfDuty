@@ -4,10 +4,12 @@
 //! - [`program`] compiles all of them, side by side, into one block of code that can be stored and mapped anywhere.
 //! - [`file`] is how it is stored.
 //! - [`run`] loads such a block and calls into it; `jumps` replaces two of its functions there.
+//! - [`hook`] lets somebody else see every call of a function, and change what it does.
 //!
 //! The interpreter in `fod-ppu` is a separate reading of the same manuals; `tests/` runs both and compares.
 
 pub mod file;
+pub mod hook;
 mod jumps;
 pub mod program;
 pub mod run;

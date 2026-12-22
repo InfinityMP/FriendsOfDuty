@@ -1,0 +1,27 @@
+[package]
+name = "fod-records"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Friends of Duty's leaderboards on the Infinity network: each player's kills and deaths in one SQLite file, and the boards over HTTP."
+
+# A program of its own, never part of the game.
+[lints]
+workspace = true
+
+[dependencies]
+fod-infinity = { path = "../../mods/infinity" }
+serde.workspace = true
+serde_json.workspace = true
+log = "0.4"
+env_logger = { version = "0.11", default-features = false }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "time", "signal", "macros"] }
+# HTTP behind the operator's TLS proxy (MIT).
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+# SQLite (MIT; SQLite is in the public domain).
+rusqlite = { version = "0.37", default-features = false, features = ["bundled"] }
+
+[dev-dependencies]
+fod-infinity = { path = "../../mods/infinity", features = ["issuer"] }
+ureq = { version = "2", default-features = false, features = ["json"] }

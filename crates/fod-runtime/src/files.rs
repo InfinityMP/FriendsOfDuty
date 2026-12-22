@@ -4,7 +4,7 @@
 use crate::error::*;
 use crate::guest::{bytes, give, read, text, write, write_text};
 use crate::kernel::{lock, number};
-use crate::machine::machine;
+use crate::machine::{Pack, machine};
 use fod_ppu::cpu::Cpu;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, Metadata, OpenOptions};
@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 const TITLE_ROOT: &str = "dev_hdd0/game/NPUB30065";
+/// Below it, where the game looks for its archives.
+const MAIN: &str = "/usrdir/main";
 
 enum Open {
     File { file: File, append: bool },
@@ -71,8 +73,18 @@ fn clean(path: &str) -> Option<String> {
 pub fn place(path: &str) -> Option<Place> {
     let clean = clean(path)?;
     let m = machine();
-    let game = clean.strip_prefix(TITLE_ROOT).map(|below| any_case(&m.game, below));
+    let game = clean.strip_prefix(TITLE_ROOT).map(|below| match pack(&m.packs, below) {
+        Some(p) => p.path.clone(),
+        None => any_case(&m.game, below),
+    });
     Some(Place { user: any_case(&m.user, &clean), game })
+}
+
+/// The pack that is shown at this place, if one is.
+fn pack<'a>(packs: &'a [Pack], below: &str) -> Option<&'a Pack> {
+    let below = below.to_ascii_lowercase();
+    let name = below.strip_prefix(MAIN)?.strip_prefix('/')?;
+    packs.iter().find(|p| p.name.eq_ignore_ascii_case(name))
 }
 
 impl Place {
@@ -167,6 +179,8 @@ pub fn read_file(c: &mut Cpu) -> u64 {
     let (at, len, count) = (c.gpr[4] as u32, c.gpr[5] as usize, c.gpr[6] as u32);
     give(count, 0u64);
     with_file(c.gpr[3] as u32, |file, _| {
+        // The system writes this for us, and would fail on a watched page instead of stopping.
+        crate::watch::open(at, u32::try_from(len).unwrap_or(u32::MAX));
         let to = bytes(at, len);
         let mut n = 0;
         while n < len {
@@ -277,6 +291,7 @@ pub fn truncate_open(c: &mut Cpu) -> u64 {
 }
 
 pub fn open_folder(c: &mut Cpu) -> u64 {
+    let asked = clean(&text(c.gpr[3] as u32)).unwrap_or_default();
     let p = or_return!(path(c, 3));
     let mut names = BTreeMap::from([(".".to_string(), true), ("..".into(), true)]);
     let mut any = false;
@@ -289,6 +304,9 @@ pub fn open_folder(c: &mut Cpu) -> u64 {
     }
     if !any {
         return ENOENT.into();
+    }
+    if asked.strip_prefix(TITLE_ROOT).is_some_and(|below| below.eq_ignore_ascii_case(MAIN)) {
+        names.extend(machine().packs.iter().map(|p| (p.name.clone(), false)));
     }
     write(c.gpr[4] as u32, keep(Open::Folder { entries: names.into_iter().collect(), next: 0 }));
     OK.into()
@@ -319,6 +337,15 @@ pub fn control(c: &mut Cpu) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packs_are_in_the_main_folder_only() {
+        let packs = [Pack { name: "zz_mod.pk3".into(), path: "/mods/a.pk3".into() }];
+        assert!(pack(&packs, "/USRDIR/main/ZZ_mod.pk3").is_some());
+        for no in ["/USRDIR/zz_mod.pk3", "/USRDIR/main/pak.pk3", "/USRDIR/main", "/USRDIR/main/x/zz_mod.pk3"] {
+            assert!(pack(&packs, no).is_none(), "{no}");
+        }
+    }
 
     #[test]
     fn paths_stay_inside() {

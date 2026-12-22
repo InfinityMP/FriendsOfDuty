@@ -3,10 +3,12 @@
 //! One game runs in a process, so its state is global. A console function we do not have stops the game with its name:
 //! nothing pretends to work: an unimplemented console function stops with its own name.
 
+pub mod calls;
 pub mod files;
 pub mod game;
 pub mod gcm;
 pub mod guest;
+pub mod hooks;
 pub mod io;
 pub mod kernel;
 pub mod libraries;
@@ -21,6 +23,7 @@ pub mod saves;
 pub mod screen;
 pub mod syscalls;
 pub mod threads;
+pub mod watch;
 
 /// What the console's functions answer.
 pub mod error {

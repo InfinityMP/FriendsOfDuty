@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "id": "duel",
+  "name": "Duel",
+  "version": "1",
+  "about": "For developers: in a deathmatch this computer hosts, every player joins by themselves, and every few seconds one of them is shot dead by another, so that a match has kills and deaths to count without anybody at the controls. The first to three kills wins.",
+  "plugin": "fod_duel"
+}

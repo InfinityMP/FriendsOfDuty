@@ -1,0 +1,48 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Friends of Duty",
+  "repo": "InfinityMP/FriendsOfDuty",
+  "inputs": [
+    {
+      "id": "pkg",
+      "label": "Your Call of Duty Classic package for the PlayStation 3 (NPUB30065, a .pkg file).",
+      "help": "Bought on the PlayStation Store, from your own console. It is read once, to make the game's files on this computer: nothing of it is ever sent anywhere.",
+      "formats": [{ "type": "file" }]
+    },
+    {
+      "id": "rap",
+      "label": "Your licence for it, from the same console (the .rap file of NPUB30065).",
+      "help": "Its name ends in CALLOFDUTYCLSCEN.rap.",
+      "formats": [{ "type": "file" }]
+    },
+    {
+      "id": "keys",
+      "label": "The keys of your console (a keys file).",
+      "help": "Friends of Duty's docs/KEYS.md tells what is in it.",
+      "formats": [{ "type": "file" }]
+    }
+  ],
+  "prepare": {
+    "program": ["fod-exporter.exe", "fod-exporter"],
+    "args": ["build", "--pkg={input:pkg}", "--rap={input:rap}", "--keys={input:keys}", "--out={data}", "--progress=recomplauncher"],
+    "label": "Make the game's files from your package",
+    "done": ["{data}/manifest.json"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["fod-game.exe", "fod-game"],
+    "args": ["--data", "{data}", "--mod", "{install}/mods/infinity"]
+  },
+  "saves": ["{data}/user"],
+  "folders": {
+    "logs": [{ "path": "{data}/user" }]
+  },
+  "actions": [
+    { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
+  ],
+  "system": {
+    "windows": { "version": "10" },
+    "linux": { "glibc": "2.39" }
+  }
+}

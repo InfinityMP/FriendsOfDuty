@@ -35,7 +35,7 @@ pub struct Step {
 }
 
 /// The steps of a build, in order.
-pub const STEPS: [Step; 6] = [
+pub const GAME: [Step; 6] = [
     Step { id: "verify", weight: 20, label: "Checking your files" },
     Step { id: "unpack", weight: 40, label: "Unpacking the game's files" },
     Step { id: "decrypt", weight: 3, label: "Opening the game's programs" },
@@ -44,8 +44,14 @@ pub const STEPS: [Step; 6] = [
     Step { id: "install", weight: 5, label: "Putting everything in place" },
 ];
 
-pub fn plan() -> Value {
-    let steps: Vec<_> = STEPS.iter().map(|s| json!({"id": s.id, "weight": s.weight, "label": s.label})).collect();
+/// The steps that add United Offensive, by themselves or after the others.
+pub const UO: [Step; 2] = [
+    Step { id: "uo-verify", weight: 10, label: "Checking your United Offensive files" },
+    Step { id: "uo-pack", weight: 15, label: "Adding United Offensive" },
+];
+
+pub fn plan(steps: &[Step]) -> Value {
+    let steps: Vec<_> = steps.iter().map(|s| json!({"id": s.id, "weight": s.weight, "label": s.label})).collect();
     json!({"v": 1, "type": "plan", "steps": steps})
 }
 
@@ -104,6 +110,7 @@ struct Inner {
 
 struct Shared {
     format: Format,
+    steps: Vec<Step>,
     file: PathBuf,
     out: Mutex<Box<dyn Write + Send>>,
     inner: Mutex<Inner>,
@@ -126,25 +133,31 @@ fn locked<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Reporter {
     /// Starts reporting to `out` and to the state file `file`, and says the plan.
-    pub fn start(format: Format, file: PathBuf, out: Box<dyn Write + Send>) -> Self {
+    pub fn start(format: Format, steps: &[Step], file: PathBuf, out: Box<dyn Write + Send>) -> Self {
         let now = State {
             v: 1,
             state: "running".into(),
-            step: STEPS[0].id.into(),
+            step: steps[0].id.into(),
             index: 1,
-            of: STEPS.len(),
+            of: steps.len(),
             done: 0,
             total: 0,
             unit: String::new(),
             overall: 0.0,
-            text: STEPS[0].label.into(),
+            text: steps[0].label.into(),
             code: None,
         };
         let inner = Inner { now, changed: true, last_line: Instant::now(), last_file: None, finished: false };
-        let shared =
-            Arc::new(Shared { format, file, out: Mutex::new(out), inner: Mutex::new(inner), wake: Condvar::new() });
+        let shared = Arc::new(Shared {
+            format,
+            steps: steps.to_vec(),
+            file,
+            out: Mutex::new(out),
+            inner: Mutex::new(inner),
+            wake: Condvar::new(),
+        });
         if format == Format::Json {
-            shared.line(&plan().to_string());
+            shared.line(&plan(steps).to_string());
         }
         shared.publish(&mut locked(&shared.inner));
         let for_ticker = Arc::clone(&shared);
@@ -154,7 +167,7 @@ impl Reporter {
 
     /// Begins the step `id`.
     pub fn step(&self, id: &str) {
-        let Some(index) = STEPS.iter().position(|s| s.id == id) else {
+        let Some(index) = self.shared.steps.iter().position(|s| s.id == id) else {
             return;
         };
         let mut i = locked(&self.shared.inner);
@@ -236,9 +249,9 @@ impl Reporter {
 impl Shared {
     fn update(&self, i: &mut Inner) {
         let n = &mut i.now;
-        let all: u32 = STEPS.iter().map(|s| s.weight).sum();
-        let before: u32 = STEPS[..n.index - 1].iter().map(|s| s.weight).sum();
-        let step = STEPS[n.index - 1];
+        let all: u32 = self.steps.iter().map(|s| s.weight).sum();
+        let before: u32 = self.steps[..n.index - 1].iter().map(|s| s.weight).sum();
+        let step = self.steps[n.index - 1];
         let part = if n.total == 0 { 0.0 } else { n.done as f64 / n.total as f64 };
         let overall = (f64::from(before) + f64::from(step.weight) * part) / f64::from(all);
         // Three digits are enough to show, and the number never goes back.
@@ -344,7 +357,7 @@ mod tests {
     fn run(format: Format, end: Result<(), &Failure>) -> (Vec<String>, State) {
         let folder = tempfile::tempdir().unwrap();
         let (sink, file) = (Sink::default(), folder.path().join("state.json"));
-        let r = Reporter::start(format, file.clone(), Box::new(sink.clone()));
+        let r = Reporter::start(format, &GAME, file.clone(), Box::new(sink.clone()));
         r.progress(5 << 20, 10 << 20, "bytes");
         r.step("unpack");
         r.progress(1234, 7400, "functions");
@@ -358,7 +371,7 @@ mod tests {
     fn json_lines() {
         let (lines, state) = run(Format::Json, Ok(()));
         let v: Vec<Value> = lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
-        assert_eq!(v[0], plan());
+        assert_eq!(v[0], plan(&GAME));
         let overall: Vec<f64> = v.iter().filter_map(|v| v["overall"].as_f64()).collect();
         assert!(overall.len() >= 3 && overall.is_sorted(), "{overall:?}");
         assert!(v.iter().any(|v| v["type"] == "warning" && v["code"] == "odd"));
@@ -384,7 +397,7 @@ mod tests {
     fn a_quiet_step_still_speaks() {
         let folder = tempfile::tempdir().unwrap();
         let sink = Sink::default();
-        let r = Reporter::start(Format::Recomplauncher, folder.path().join("s"), Box::new(sink.clone()));
+        let r = Reporter::start(Format::Recomplauncher, &GAME, folder.path().join("s"), Box::new(sink.clone()));
         let before = sink.lines().len();
         std::thread::sleep(Duration::from_millis(2100));
         assert!(sink.lines().len() >= before + 2, "{:?}", sink.lines());

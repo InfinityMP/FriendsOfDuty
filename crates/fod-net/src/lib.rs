@@ -2,21 +2,24 @@
 //!
 //! Without any plugin that is the local network: rooms are found by asking everybody on it, and players reach each
 //! other directly. The one who made a room keeps it, as their game also runs the match, and the others have a line to
-//! them only. An online provider finds rooms and paths in another way; rooms ([`room`]) and lines ([`link`]) stay.
+//! them only. A [`provider`] finds rooms and paths in another way; rooms ([`room`]) and lines ([`link`]) stay.
 //!
-//! Nothing here is hidden from others on the same network. Online play needs more, see section 6.4 of the design.
+//! Nothing here is hidden from others on the same network. Online play needs more, see section 6.4 of the design: a
+//! provider brings it.
 
 pub mod bytes;
 pub mod link;
+pub mod provider;
 pub mod room;
 
 use bytes::{Reader, Writer};
 use link::{DATA, END, Link, PIECE};
+use provider::{Inbound, Provider};
 use room::{Attribute, HIDDEN, Listing, Member, Room, Settings, Wire, change, get_name, put_name};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Every datagram begins with this: a mark, and the version of all that follows.
@@ -27,7 +30,12 @@ const HERE: u8 = 2;
 const PORTS: std::ops::Range<u16> = 28960..28976;
 
 const SEARCH: Duration = Duration::from_millis(600);
-const ENTER: Duration = Duration::from_secs(6);
+/// A provider that never answers a search: it found nothing.
+const PROVIDER_SEARCH: Duration = Duration::from_secs(15);
+/// How often a provider hears what others see of our room, at most.
+const KEEPING: Duration = Duration::from_millis(100);
+/// How long one who wants in waits for an answer, on the local network.
+pub const ENTER: Duration = Duration::from_secs(6);
 const GOODBYE: Duration = Duration::from_secs(2);
 /// Callers who have not said yet who they are.
 const STRANGERS: usize = 16;
@@ -59,7 +67,15 @@ pub enum Refusal {
     OtherVersion,
     NameTaken,
     NoAnswer,
+    /// The provider would not let them in.
+    NotAllowed,
 }
+
+/// Those that come in a datagram, by their number.
+const REFUSALS: [Refusal; 6] = {
+    use Refusal::*;
+    [NoSuchRoom, Full, Kicked, OtherVersion, NameTaken, NotAllowed]
+};
 
 /// Why somebody is no longer there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +89,9 @@ pub enum Cause {
 pub enum Event {
     /// Answers, with the number the question had.
     Found(u32, Vec<Listing>),
+    /// The one room the player chose for the search with that number (an invitation they took): it is shown whatever
+    /// the search asked for.
+    Chosen(u32, Listing),
     /// We are in, as the member with this number.
     Entered(u32, Room, u16),
     Refused(u32, Refusal),
@@ -94,6 +113,12 @@ struct Peer {
     at: SocketAddr,
     member: Option<u16>,
     since: Instant,
+}
+
+/// What the one who keeps a room asks of whoever wants in.
+struct Door<'a> {
+    build: u64,
+    admit: &'a dyn Fn(&str) -> bool,
 }
 
 struct Host {
@@ -126,6 +151,8 @@ struct Search {
     since: Instant,
     asked: u32,
     found: Vec<Listing>,
+    /// The provider answers it, not the local network.
+    provided: bool,
 }
 
 #[derive(Default)]
@@ -141,17 +168,72 @@ struct State {
     answers: (Option<Instant>, u32),
 }
 
+/// What a provider tells us, at any time.
+enum Answer {
+    /// Rooms it found, for the search with that number, and where each one's keeper is.
+    Found(u32, Vec<(Listing, SocketAddr)>),
+    /// The room the player chose, for that search.
+    Chosen(u32, Listing, SocketAddr),
+    /// There is no path to the keeper at this address, or it would not have us.
+    Unreachable(SocketAddr, bool),
+}
+
 struct Shared {
     socket: UdpSocket,
     port: u16,
     name: String,
     build: u64,
     state: Mutex<State>,
+    provider: Option<Arc<dyn Provider>>,
+    /// Apart from the state, so that a provider can answer at any time.
+    answers: Mutex<Vec<Answer>>,
 }
 
 /// This player, on the network.
 #[derive(Clone)]
 pub struct Net(Arc<Shared>);
+
+/// What a provider holds of us. It may be used from any thread.
+#[derive(Clone)]
+pub struct Handle(Weak<Shared>);
+
+impl Handle {
+    /// Sends a datagram from our socket, as it is. False if it could not be.
+    pub fn send(&self, data: &[u8], to: SocketAddr) -> bool {
+        self.0.upgrade().is_some_and(|s| s.socket.send_to(data, to).is_ok())
+    }
+
+    pub fn port(&self) -> u16 {
+        self.0.upgrade().map_or(0, |s| s.port)
+    }
+
+    /// Answers a search: rooms, and the address each one's keeper has for us.
+    pub fn found(&self, request: u32, rooms: Vec<(Listing, SocketAddr)>) {
+        if let Some(s) = self.0.upgrade() {
+            lock(&s.answers).push(Answer::Found(request, rooms));
+        }
+    }
+
+    /// Answers a search with the one room the player chose, as when they took an invitation to it: the game is shown
+    /// it whatever the search asked for.
+    pub fn chosen(&self, request: u32, room: Listing, at: SocketAddr) {
+        if let Some(s) = self.0.upgrade() {
+            lock(&s.answers).push(Answer::Chosen(request, room, at));
+        }
+    }
+
+    /// The keeper of the room we want into, at `at`, cannot be reached (`refused`: it would not have us): the join ends
+    /// now, instead of when we stop waiting.
+    pub fn unreachable(&self, at: SocketAddr, refused: bool) {
+        if let Some(s) = self.0.upgrade() {
+            lock(&s.answers).push(Answer::Unreachable(at, refused));
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn random() -> u64 {
     getrandom::u64().expect("the system gives random numbers")
@@ -170,13 +252,22 @@ fn date() -> u64 {
 impl Net {
     /// `build` says which game this is: only the same ones find each other.
     pub fn start(name: &str, build: u64) -> io::Result<Self> {
+        Self::start_with(name, build, None)
+    }
+
+    /// The same, with another network than the local one.
+    pub fn start_with(name: &str, build: u64, provider: Option<Arc<dyn Provider>>) -> io::Result<Self> {
         let name = room::name(name).ok_or_else(|| io::Error::other(format!("\"{name}\" cannot be a player's name")))?;
         let free = PORTS.chain([0]).find_map(|p| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, p)).ok());
         let socket = free.ok_or_else(|| io::Error::other("no network"))?;
         socket.set_broadcast(true)?;
         socket.set_read_timeout(Some(Duration::from_millis(5)))?;
         let port = socket.local_addr()?.port();
-        let shared = Arc::new(Shared { socket, port, name, build, state: Mutex::default() });
+        let (state, answers) = (Mutex::default(), Mutex::default());
+        let shared = Arc::new(Shared { socket, port, name, build, state, provider, answers });
+        if let Some(p) = &shared.provider {
+            p.start(Handle(Arc::downgrade(&shared)));
+        }
         let own = shared.clone();
         std::thread::Builder::new().name("network".into()).spawn(move || own.run())?;
         Ok(Self(shared))
@@ -226,9 +317,10 @@ impl Net {
     }
 
     pub fn search(&self, request: u32) {
+        let provided = self.0.provider.as_ref().is_some_and(|p| p.search(request));
         let mut s = self.state();
         let (mark, since) = (random() as u32, Instant::now());
-        s.search = Some(Search { request, mark, since, asked: 0, found: Vec::new() });
+        s.search = Some(Search { request, mark, since, asked: 0, found: Vec::new(), provided });
     }
 
     /// Enters a room a search has found.
@@ -309,6 +401,9 @@ impl Net {
         let link = h.peers.iter().find(|p| p.1.member == Some(member)).map(|p| *p.0);
         if let Some(mut p) = link.and_then(|l| h.peers.remove(&l)) {
             p.link.send(&[KICKED]);
+            if let Some(provider) = &self.0.provider {
+                provider.gone(p.at, true);
+            }
             leaving.push((p.link, p.at, Instant::now()));
         }
         h.remove(events, member, Cause::Kicked);
@@ -389,8 +484,8 @@ impl Host {
         events.push_back(Event::Left(gone, cause));
     }
 
-    /// Somebody at the door says who they are.
-    fn enter(&mut self, events: &mut VecDeque<Event>, link: u64, build: u64, mut r: Reader) -> Option<()> {
+    /// Somebody at the door says who they are. `door` says whether the provider lets them in by that name.
+    fn enter(&mut self, events: &mut VecDeque<Event>, link: u64, door: &Door, mut r: Reader) -> Option<()> {
         let (room, theirs, name) = (r.u64()?, r.u64()?, get_name(&mut r)?);
         let (team, labelled) = (r.u8()?, r.u8()? != 0);
         let label = r.take(8)?.try_into().ok()?;
@@ -398,8 +493,10 @@ impl Host {
         let place = self.room.place(labelled.then_some(label));
         let refusal = if room != self.room.id {
             Some(Refusal::NoSuchRoom)
-        } else if theirs != build {
+        } else if theirs != door.build {
             Some(Refusal::OtherVersion)
+        } else if !(door.admit)(&name) {
+            Some(Refusal::NotAllowed)
         } else if self.kicked.contains(&name.to_ascii_lowercase()) {
             Some(Refusal::Kicked)
         } else if self.room.members.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
@@ -429,11 +526,11 @@ impl Host {
     }
 
     /// A message from a peer. None if it makes no sense, and then it is ignored.
-    fn message(&mut self, events: &mut VecDeque<Event>, link: u64, build: u64, message: &[u8]) -> Option<()> {
+    fn message(&mut self, events: &mut VecDeque<Event>, link: u64, door: &Door, message: &[u8]) -> Option<()> {
         let mut r = Reader(message);
         let member = self.peers.get(&link)?.member;
         match (r.u8()?, member) {
-            (JOIN, None) => self.enter(events, link, build, r)?,
+            (JOIN, None) => self.enter(events, link, door, r)?,
             (LEAVE, Some(m)) => {
                 self.remove(events, m, Cause::Left);
                 self.peers.get_mut(&link)?.member = None;
@@ -511,8 +608,18 @@ impl Shared {
     }
 
     fn send(&self, body: &[u8], to: SocketAddr) {
+        let datagram = [MARK, body].concat();
+        if self.provider.as_ref().is_some_and(|p| p.outbound(&datagram, to)) {
+            return;
+        }
         // A packet that cannot be sent is a packet lost; lines ask again, and notice when nobody answers.
-        let _ = self.socket.send_to(&[MARK, body].concat(), to);
+        let _ = self.socket.send_to(&datagram, to);
+    }
+
+    fn gone(&self, at: SocketAddr, kicked: bool) {
+        if let Some(p) = &self.provider {
+            p.gone(at, kicked);
+        }
     }
 
     /// Asks everybody here for rooms: this computer, and each network it is in.
@@ -532,18 +639,79 @@ impl Shared {
 
     fn run(&self) {
         let mut buffer = [0; 65536];
+        // What the provider last heard of our room, and when.
+        let mut told: (Option<Listing>, Option<Instant>) = (None, None);
         loop {
             // Errors here are only news that an earlier packet found nobody.
             let got = self.socket.recv_from(&mut buffer).ok();
+            let got = got.and_then(|(n, from)| match self.provider.as_ref().map(|p| p.inbound(&buffer[..n], from)) {
+                None | Some(Inbound::Pass) => Some((buffer[..n].to_vec(), from)),
+                Some(Inbound::Taken) => None,
+                Some(Inbound::Give(data, from)) => Some((data, from)),
+            });
             let now = Instant::now();
             let mut s = self.state();
-            if let Some((n, from)) = got
-                && let Some(body) = buffer[..n].strip_prefix(MARK)
+            if let Some((datagram, from)) = got
+                && let Some(body) = datagram.strip_prefix(MARK)
             {
                 self.packet(&mut s, Reader(body), from, now);
             }
+            self.take_answers(&mut s);
             self.tick(&mut s, now);
             self.send_due(&mut s, now);
+            let Some(p) = &self.provider else { continue };
+            let due = told.1.is_none_or(|t| now.duration_since(t) >= KEEPING);
+            let kept = due.then(|| match &s.role {
+                Role::Host(h) => Some(h.room.listing()),
+                _ => None,
+            });
+            drop(s);
+            p.tick();
+            if let Some(kept) = kept {
+                told.1 = Some(now);
+                if kept != told.0 {
+                    p.keeping(kept.as_ref());
+                    told.0 = kept;
+                }
+            }
+        }
+    }
+
+    /// What a provider told us since the last time.
+    fn take_answers(&self, s: &mut State) {
+        // Let go of them first: a provider answers from any thread.
+        let answers = std::mem::take(&mut *lock(&self.answers));
+        for answer in answers {
+            match answer {
+                Answer::Found(request, rooms) => {
+                    if !s.search.as_ref().is_some_and(|f| f.provided && f.request == request) {
+                        continue;
+                    }
+                    s.search = None;
+                    if s.known.len() + rooms.len() > 1000 {
+                        s.known.clear();
+                    }
+                    s.known.extend(rooms.iter().map(|(l, at)| (l.id, *at)));
+                    s.events.push_back(Event::Found(request, rooms.into_iter().map(|r| r.0).collect()));
+                }
+                Answer::Chosen(request, room, at) => {
+                    if !s.search.as_ref().is_some_and(|f| f.provided && f.request == request) {
+                        continue;
+                    }
+                    s.search = None;
+                    s.known.insert(room.id, at);
+                    s.events.push_back(Event::Chosen(request, room));
+                }
+                Answer::Unreachable(at, refused) => {
+                    let Role::Guest(g) = &s.role else { continue };
+                    let Some((request, _)) = g.asked.filter(|_| g.at == at) else { continue };
+                    s.role = Role::Alone;
+                    s.events.push_back(Event::Refused(
+                        request,
+                        if refused { Refusal::NotAllowed } else { Refusal::NoAnswer },
+                    ));
+                }
+            }
         }
     }
 
@@ -553,7 +721,7 @@ impl Shared {
             ASK => self.asked(s, r, from, now),
             HERE => {
                 let (mark, listing) = (r.u32()?, Listing::get(&mut r)?);
-                let search = s.search.as_mut().filter(|s| s.mark == mark && s.found.len() < 100)?;
+                let search = s.search.as_mut().filter(|s| s.mark == mark && s.found.len() < 100 && !s.provided)?;
                 if search.found.iter().all(|f| f.id != listing.id) {
                     if s.known.len() > 1000 {
                         s.known.clear();
@@ -616,7 +784,8 @@ impl Shared {
             PIECE => {
                 p.at = from;
                 let message = p.link.take(r, now)?;
-                h.message(events, id, self.build, &message)
+                let admit = |name: &str| self.provider.as_ref().is_none_or(|p| p.admit(from, name));
+                h.message(events, id, &Door { build: self.build, admit: &admit }, &message)
             }
             DATA => {
                 p.link.heard(now);
@@ -624,7 +793,9 @@ impl Shared {
                 Some(())
             }
             _ => {
-                if let Some(m) = h.peers.remove(&id)?.member {
+                let p = h.peers.remove(&id)?;
+                self.gone(p.at, false);
+                if let Some(m) = p.member {
                     h.remove(events, m, Cause::Left);
                 }
                 Some(())
@@ -639,9 +810,8 @@ impl Shared {
                 let message = g.link.take(r, now)?;
                 let last = match message[..] {
                     [REFUSED, why] => {
-                        use Refusal::*;
-                        let all = [NoSuchRoom, Full, Kicked, OtherVersion, NameTaken];
-                        Event::Refused(g.asked?.0, all.into_iter().find(|r| *r as u8 == why).unwrap_or(NoSuchRoom))
+                        let why = REFUSALS.into_iter().find(|r| *r as u8 == why).unwrap_or(Refusal::NoSuchRoom);
+                        Event::Refused(g.asked?.0, why)
                     }
                     [KICKED] => Event::Kicked,
                     [CLOSED] => Event::Closed(Cause::Left),
@@ -665,26 +835,35 @@ impl Shared {
     fn tick(&self, s: &mut State, now: Instant) {
         if let Some(search) = &mut s.search {
             let age = now.duration_since(search.since);
-            if search.asked < 3 && age >= SEARCH * search.asked / 3 {
+            if !search.provided && search.asked < 3 && age >= SEARCH * search.asked / 3 {
                 search.asked += 1;
                 self.ask(search.mark);
             }
-            if age >= SEARCH {
+            if age >= if search.provided { PROVIDER_SEARCH } else { SEARCH } {
                 s.events.push_back(Event::Found(search.request, std::mem::take(&mut search.found)));
                 s.search = None;
             }
         }
+        // Before the first answer, the provider may need longer to find a path; after it, a line is a line.
+        let patience = self.provider.as_ref().map_or(ENTER, |p| p.patience());
         match &mut s.role {
             Role::Host(h) => {
                 let stranger = |p: &Peer| p.member.is_none() && now.duration_since(p.since) > ENTER;
                 let gone = h.peers.iter().filter(|p| p.1.link.lost(now) || stranger(p.1)).map(|p| *p.0);
                 for id in gone.collect::<Vec<_>>() {
-                    if let Some(m) = h.peers.remove(&id).and_then(|p| p.member) {
+                    let Some(p) = h.peers.remove(&id) else { continue };
+                    self.gone(p.at, false);
+                    if let Some(m) = p.member {
                         h.remove(&mut s.events, m, Cause::Lost);
                     }
                 }
             }
-            Role::Guest(g) if g.link.lost(now) || g.asked.is_some_and(|a| now.duration_since(a.1) > ENTER) => {
+            Role::Guest(g)
+                if match g.asked {
+                    Some((_, since)) => now.duration_since(since) > patience,
+                    None => g.link.lost(now),
+                } =>
+            {
                 cut(&mut s.role, &mut s.events, Cause::Lost);
             }
             _ => {}
@@ -710,6 +889,7 @@ impl Shared {
             Role::Host(h) => {
                 for mut p in h.peers.into_values() {
                     p.link.send(&[CLOSED]);
+                    self.gone(p.at, false);
                     s.leaving.push((p.link, p.at, now));
                 }
             }

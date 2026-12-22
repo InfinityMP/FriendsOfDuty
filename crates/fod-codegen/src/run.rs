@@ -1,6 +1,7 @@
 //! Puts a compiled program in memory and calls into it.
 
-use crate::program::Program;
+use crate::hook::{Hook, Stubs};
+use crate::program::{ENTRY, Program};
 use crate::{Error, GUARD, jumps};
 use fod_ppu::cpu::Cpu;
 use region::{Allocation, Protection};
@@ -15,12 +16,17 @@ pub struct Loaded {
     base: u32,
     /// Place in the native code and guest address of every function, in order of place.
     places: Vec<(u32, u32)>,
+    /// The way from a hooked function to its hook.
+    stubs: Option<Stubs>,
 }
 
 // SAFETY: neither the code nor the table changes once loaded.
 unsafe impl Send for Loaded {}
 // SAFETY: as above.
 unsafe impl Sync for Loaded {}
+
+/// mov rax, ...; jmp rax
+const JUMP: [u8; 12] = [0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0];
 
 /// A function of ours in the place of one of the game's.
 pub type Native = extern "sysv64" fn(*mut Cpu);
@@ -45,7 +51,7 @@ impl Loaded {
         }
         let mut places: Vec<_> = p.functions.iter().map(|f| (f.1, f.0)).collect();
         places.sort_unstable();
-        Ok(Self { code, enter: p.enter, table, base: p.base, places })
+        Ok(Self { code, enter: p.enter, table, base: p.base, places, stubs: None })
     }
 
     /// Puts ours in the place of the game's `setjmp` and `longjmp`, given their addresses.
@@ -60,13 +66,34 @@ impl Loaded {
         self.put(guest, ours as *const () as u64)
     }
 
+    /// Hands every call of the game's function at `guest` to `hook`, which can still run the function itself. A function
+    /// that was replaced has no other self to run: then the replacement is what `Hook::original` leads to.
+    pub fn hook(&mut self, guest: u32, hook: &'static Hook) -> Result<(), Error> {
+        let slot = guest.wrapping_sub(self.base) as usize / 4;
+        let entry = self.table.get(slot).copied().filter(|&e| e != self.table[0]).ok_or(Error::NoFunction(guest))?;
+        if self.stubs.is_none() {
+            self.stubs = Some(Stubs::new()?);
+        }
+        let stub = self.stubs.as_mut().expect("made above").add(hook)?;
+        // SAFETY: every function begins with this many bytes of its own code.
+        let begins = unsafe { std::slice::from_raw_parts(entry, ENTRY.len()) };
+        let original = if begins == ENTRY {
+            entry.wrapping_add(ENTRY.len())
+        } else if begins[..2] == JUMP[..2] && begins[10..12] == JUMP[10..12] {
+            u64::from_le_bytes(begins[2..10].try_into().expect("eight bytes")) as *const u8
+        } else {
+            return Err(Error::NoFunction(guest));
+        };
+        hook.set_original(original);
+        self.put(guest, stub as u64)
+    }
+
     fn put(&mut self, guest: u32, ours: u64) -> Result<(), Error> {
         let fail = |e: region::Error| Error::Memory(e.to_string());
         let place = self.places.iter().position(|p| p.1 == guest);
         let at = place.map(|n| self.places[n].0 as usize).ok_or(Error::NoFunction(guest))?;
         let next = place.and_then(|n| self.places.get(n + 1)).map_or(self.code.len(), |p| p.0 as usize);
-        // mov rax, ours; jmp rax
-        let mut jump = [0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0];
+        let mut jump = JUMP;
         jump[2..10].copy_from_slice(&ours.to_le_bytes());
         if next - at < jump.len() {
             return Err(Error::NoFunction(guest));
@@ -110,6 +137,22 @@ impl Loaded {
         let slot = (at.wrapping_sub(self.base) / 4) as usize;
         let function = self.table.get(slot).copied().unwrap_or(self.table[0]);
         cpu.ctr = at.into();
+        // SAFETY: the caller's promise.
+        unsafe { self.run(cpu, function) };
+    }
+
+    /// Runs what a hook stands before.
+    ///
+    /// # Safety
+    /// As for [`Self::call`], from inside that hook.
+    pub unsafe fn call_original(&self, cpu: &mut Cpu, hook: &Hook) {
+        // SAFETY: the caller's promise.
+        unsafe { self.run(cpu, hook.original()) };
+    }
+
+    /// # Safety
+    /// As for [`Self::call`], and `function` is native code of a function of the game's, or of ours in its place.
+    unsafe fn run(&self, cpu: &mut Cpu, function: *const u8) {
         // SAFETY: `enter` is the place of a function of this type (`program::enter_piece`).
         unsafe {
             let enter = self.code.as_ptr::<u8>().add(self.enter as usize);

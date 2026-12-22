@@ -1,0 +1,307 @@
+// Infinity's two menus: a friend's invitation, and the friends to invite. The mod fills the ui_infinity_* variables
+// before it opens one, and the buttons run its commands (infinity_accept, infinity_invite).
+#include "ui/menudef.h"
+
+#define INFINITY_POPUP_RECT 70 130 500 150
+
+
+{
+	menuDef
+	{
+		name "infinity_invite"
+		fullscreen 0
+		rect INFINITY_POPUP_RECT
+		focusColor UI_FOCUS_COLOR
+		style 1
+		border 1
+		popup
+		onOpen { setcvar cg_popupenabled "1"; }
+		onClose { setcvar cg_popupenabled "0"; }
+		onESC { play "mouse_click"; close infinity_invite; }
+
+		itemDef
+		{
+			name window
+			rect 0 2 500 150
+			style WINDOW_STYLE_FILLED
+			border 1
+			bordercolor .5 .5 .5 .5
+			forecolor 1 1 1 1
+			backcolor 0 0 0 .8
+			visible 1
+			decoration
+		}
+		itemDef
+		{
+			name who
+			cvar "ui_infinity_invitation"
+			textscale .4
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			style 0
+			rect 250 50 260 10
+			textalign ITEM_ALIGN_CENTER
+			forecolor .9 .9 .9 1
+			visible 1
+			decoration
+		}
+		itemDef
+		{
+			name join
+			text "[~A] Join"
+			type ITEM_TYPE_TEXT
+			textscale .4
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			style 0
+			rect 40 120 130 13
+			textalign 0
+			forecolor .9 .9 .9 1
+			visible 1
+			decoration
+			consoleActionButton A
+			action { play "mouse_click"; close infinity_invite; exec "infinity_accept"; }
+		}
+		itemDef
+		{
+			name later
+			text "[~B] Not now"
+			type ITEM_TYPE_TEXT
+			textscale .4
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			style 0
+			rect 460 120 130 13
+			textalign ITEM_ALIGN_RIGHT
+			forecolor .9 .9 .9 1
+			visible 1
+			decoration
+			consoleActionButton B
+			action { play "mouse_click"; close infinity_invite; }
+		}
+	}
+
+	menuDef
+	{
+		name "infinity_friends"
+		fullscreen 0
+		rect 70 60 500 300
+		focusColor UI_FOCUS_COLOR
+		style 1
+		border 1
+		popup
+		onOpen { setcvar cg_popupenabled "1"; }
+		onClose { setcvar cg_popupenabled "0"; }
+		onESC { play "mouse_click"; close infinity_friends; }
+
+		itemDef
+		{
+			name window
+			rect 0 2 500 300
+			style WINDOW_STYLE_FILLED
+			border 1
+			bordercolor .5 .5 .5 .5
+			forecolor 1 1 1 1
+			backcolor 0 0 0 .8
+			visible 1
+			decoration
+		}
+		itemDef
+		{
+			name title
+			cvar "ui_infinity_friends_title"
+			textscale .4
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			style 0
+			rect 250 30 260 10
+			textalign ITEM_ALIGN_CENTER
+			forecolor 1 .85 .4 1
+			visible 1
+			decoration
+		}
+		itemDef
+		{
+			name everyone
+			type ITEM_TYPE_BUTTON
+			text "All friends"
+			style WINDOW_STYLE_EMPTY
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			rect 40 50 420 13
+			textalign 0
+			textscale .35
+			textalignx 0
+			textaligny 13
+			forecolor .9 .9 .9 .9
+			visible 1
+			cvarTest "ui_infinity_friends"
+			hideCvar { "0" }
+			mouseEnter { play "mouse_over"; }
+			action { play "mouse_click"; close infinity_friends; exec "infinity_invite all"; }
+		}
+		itemDef
+		{
+			name friend0
+			type ITEM_TYPE_BUTTON
+			cvar "ui_infinity_friend0"
+			style WINDOW_STYLE_EMPTY
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			rect 40 75 420 13
+			textalign 0
+			textscale .35
+			textalignx 0
+			textaligny 13
+			forecolor .9 .9 .9 .9
+			visible 1
+			cvarTest "ui_infinity_friends"
+			showCVar { "1", "2", "3", "4", "5", "6", "7", "8" }
+			mouseEnter { play "mouse_over"; }
+			action { play "mouse_click"; close infinity_friends; exec "infinity_invite 0"; }
+		}
+		itemDef
+		{
+			name friend1
+			type ITEM_TYPE_BUTTON
+			cvar "ui_infinity_friend1"
+			style WINDOW_STYLE_EMPTY
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			rect 40 100 420 13
+			textalign 0
+			textscale .35
+			textalignx 0
+			textaligny 13
+			forecolor .9 .9 .9 .9
+			visible 1
+			cvarTest "ui_infinity_friends"
+			showCVar { "2", "3", "4", "5", "6", "7", "8" }
+			mouseEnter { play "mouse_over"; }
+			action { play "mouse_click"; close infinity_friends; exec "infinity_invite 1"; }
+		}
+		itemDef
+		{
+			name friend2
+			type ITEM_TYPE_BUTTON
+			cvar "ui_infinity_friend2"
+			style WINDOW_STYLE_EMPTY
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			rect 40 125 420 13
+			textalign 0
+			textscale .35
+			textalignx 0
+			textaligny 13
+			forecolor .9 .9 .9 .9
+			visible 1
+			cvarTest "ui_infinity_friends"
+			showCVar { "3", "4", "5", "6", "7", "8" }
+			mouseEnter { play "mouse_over"; }
+			action { play "mouse_click"; close infinity_friends; exec "infinity_invite 2"; }
+		}
+		itemDef
+		{
+			name friend3
+			type ITEM_TYPE_BUTTON
+			cvar "ui_infinity_friend3"
+			style WINDOW_STYLE_EMPTY
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			rect 40 150 420 13
+			textalign 0
+			textscale .35
+			textalignx 0
+			textaligny 13
+			forecolor .9 .9 .9 .9
+			visible 1
+			cvarTest "ui_infinity_friends"
+			showCVar { "4", "5", "6", "7", "8" }
+			mouseEnter { play "mouse_over"; }
+			action { play "mouse_click"; close infinity_friends; exec "infinity_invite 3"; }
+		}
+		itemDef
+		{
+			name friend4
+			type ITEM_TYPE_BUTTON
+			cvar "ui_infinity_friend4"
+			style WINDOW_STYLE_EMPTY
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			rect 40 175 420 13
+			textalign 0
+			textscale .35
+			textalignx 0
+			textaligny 13
+			forecolor .9 .9 .9 .9
+			visible 1
+			cvarTest "ui_infinity_friends"
+			showCVar { "5", "6", "7", "8" }
+			mouseEnter { play "mouse_over"; }
+			action { play "mouse_click"; close infinity_friends; exec "infinity_invite 4"; }
+		}
+		itemDef
+		{
+			name friend5
+			type ITEM_TYPE_BUTTON
+			cvar "ui_infinity_friend5"
+			style WINDOW_STYLE_EMPTY
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			rect 40 200 420 13
+			textalign 0
+			textscale .35
+			textalignx 0
+			textaligny 13
+			forecolor .9 .9 .9 .9
+			visible 1
+			cvarTest "ui_infinity_friends"
+			showCVar { "6", "7", "8" }
+			mouseEnter { play "mouse_over"; }
+			action { play "mouse_click"; close infinity_friends; exec "infinity_invite 5"; }
+		}
+		itemDef
+		{
+			name friend6
+			type ITEM_TYPE_BUTTON
+			cvar "ui_infinity_friend6"
+			style WINDOW_STYLE_EMPTY
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			rect 40 225 420 13
+			textalign 0
+			textscale .35
+			textalignx 0
+			textaligny 13
+			forecolor .9 .9 .9 .9
+			visible 1
+			cvarTest "ui_infinity_friends"
+			showCVar { "7", "8" }
+			mouseEnter { play "mouse_over"; }
+			action { play "mouse_click"; close infinity_friends; exec "infinity_invite 6"; }
+		}
+		itemDef
+		{
+			name friend7
+			type ITEM_TYPE_BUTTON
+			cvar "ui_infinity_friend7"
+			style WINDOW_STYLE_EMPTY
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			rect 40 250 420 13
+			textalign 0
+			textscale .35
+			textalignx 0
+			textaligny 13
+			forecolor .9 .9 .9 .9
+			visible 1
+			cvarTest "ui_infinity_friends"
+			showCVar { "8" }
+			mouseEnter { play "mouse_over"; }
+			action { play "mouse_click"; close infinity_friends; exec "infinity_invite 7"; }
+		}
+		itemDef
+		{
+			name back
+			text "[~B] Back"
+			type ITEM_TYPE_TEXT
+			textscale .4
+			textstyle ITEM_TEXTSTYLE_SHADOWED
+			style 0
+			rect 460 285 130 13
+			textalign ITEM_ALIGN_RIGHT
+			forecolor .9 .9 .9 1
+			visible 1
+			decoration
+			consoleActionButton B
+			action { play "mouse_click"; close infinity_friends; }
+		}
+	}
+}

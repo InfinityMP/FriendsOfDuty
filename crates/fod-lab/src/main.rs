@@ -52,6 +52,26 @@ fn main() -> Any<()> {
         ["compare", runs, "exact"] => native::compare(&unlinked()?, runs.parse()?, true)?,
         ["speed"] => native::speed(&program()?)?,
         ["functions"] => functions(&program()?),
+        // One program's memory as it is at the start, for a disassembler to read from a pipe.
+        ["memory", name] => {
+            use std::io::Write;
+            let images = program()?;
+            let image = images.iter().find(|i| i.name.starts_with(name)).ok_or("no such program")?;
+            std::io::stdout().write_all(&image.memory)?;
+        }
+        // Where every function begins, with the R2 of its program.
+        ["starts"] => {
+            for image in program()? {
+                println!("image {} {:#x} {:#x} {:#x}", image.name, image.base, image.end(), image.toc);
+                for s in &image.sections {
+                    println!("section {:#x} {:#x} {} {}", s.addr, s.size, s.kind, s.flags);
+                }
+                for f in fod_ppu::analyze::analyze(&image).functions.values() {
+                    let end = f.blocks.iter().map(|b| b.1).max().unwrap_or(f.start);
+                    println!("{:#x} {:#x} {:?} {}", f.start, end, f.source, f.import.map_or(-1, |i| i as i64));
+                }
+            }
+        }
         ["bcctr", module, count] => bcctr(&program()?, module, count.parse()?),
         ["dis", at, count] => {
             let at = u32::from_str_radix(at.trim_start_matches("0x"), 16)?;

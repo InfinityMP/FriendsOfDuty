@@ -153,6 +153,11 @@ pub fn watch_for_faults() {
     unsafe extern "system" fn handle(e: *mut EXCEPTION_POINTERS) -> i32 {
         // SAFETY: Windows gives a whole record.
         let (record, context) = unsafe { (&*(*e).ExceptionRecord, &*(*e).ContextRecord) };
+        let write = record.ExceptionCode as u32 == 0xC000_0005 && record.ExceptionInformation[0] == 1;
+        if write && crate::watch::fault(record.ExceptionInformation[1]) {
+            // A watched page, open now: the write goes on.
+            return -1;
+        }
         let kind = match record.ExceptionCode as u32 {
             0xC000_0005 if record.ExceptionInformation[0] == 0 => "a read",
             0xC000_0005 => "a write",
@@ -175,6 +180,10 @@ pub fn watch_for_faults() {
         // SAFETY: the kernel gives whole records of these types for SA_SIGINFO.
         let (address, registers) =
             unsafe { ((*info).si_addr(), &(*context.cast::<libc::ucontext_t>()).uc_mcontext.gregs) };
+        if signal == libc::SIGSEGV && crate::watch::fault(address as usize) {
+            // A watched page, open now: the write goes on.
+            return;
+        }
         let kind = if signal == libc::SIGILL { "an illegal instruction" } else { "an access" };
         let (at, frame) = (registers[libc::REG_RIP as usize], registers[libc::REG_RBP as usize]);
         fault(kind, address as usize, at as usize, frame as usize);

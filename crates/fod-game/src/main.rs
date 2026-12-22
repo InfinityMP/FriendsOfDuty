@@ -51,6 +51,12 @@ struct Options {
     /// For developers: writes the sound to this file.
     #[arg(long)]
     record: Option<PathBuf>,
+    /// Uses the mod in this folder, whatever the options say. May be given more than once.
+    #[arg(long = "mod")]
+    mods: Vec<PathBuf>,
+    /// Which game to play, instead of what the options say: a mod that is one, or "classic".
+    #[arg(long)]
+    mode: Option<String>,
     /// Passed to the game.
     #[arg(last = true)]
     arguments: Vec<String>,
@@ -73,7 +79,15 @@ fn play(o: Options) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&user)?;
     fod_runtime::report::keep(std::fs::File::create(user.join("log.txt"))?);
     settings::load(&user, o.scale, o.full);
-    fod_runtime::machine::start(stored, o.data.join("game"), user.clone())?;
+    let program = std::env::current_exe()?;
+    let more = fod_mods::load::load(&fod_mods::load::Wanted {
+        data: &o.data,
+        user: &user,
+        beside: program.parent().ok_or("the program is in no folder")?,
+        named: &o.mods,
+        mode: o.mode.as_deref(),
+    })?;
+    fod_runtime::machine::start(stored, o.data.join("game"), user.clone(), more)?;
     if let Some(s) = o.seconds {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(s));
@@ -82,6 +96,7 @@ fn play(o: Options) -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("  {}", fod_runtime::gcm::state());
             eprintln!("  {}", fod_runtime::pace::whole());
             eprintln!("  gaps in the sound: {}", sound::GAPS.load(std::sync::atomic::Ordering::Relaxed));
+            eprintln!("  writes stopped on watched memory: {}", fod_runtime::watch::stops());
             std::process::exit(0);
         });
     }

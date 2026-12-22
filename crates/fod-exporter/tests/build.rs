@@ -14,6 +14,28 @@ struct Game {
     folder: tempfile::TempDir,
 }
 
+/// An archive of the game's, with these files.
+fn pack(files: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in files {
+        let stored = zip::write::SimpleFileOptions::DEFAULT.compression_method(zip::CompressionMethod::Stored);
+        z.start_file(*name, stored).unwrap();
+        z.write_all(bytes).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+/// The names in an archive, and the text of one of them.
+fn unpack(path: &Path, one: &str) -> (Vec<String>, String) {
+    use std::io::Read;
+    let mut z = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let names = (0..z.len()).map(|i| z.by_index_raw(i).unwrap().name().unwrap().to_string()).collect();
+    let mut text = String::new();
+    z.by_name(one).unwrap().read_to_string(&mut text).unwrap();
+    (names, text)
+}
+
 impl Game {
     fn new() -> Self {
         Self::with(&[BLR], "NPUB30065", 300_000)
@@ -27,6 +49,11 @@ impl Game {
         let modules =
             ["ui_mp", "cgame_mp", "game_mp"].map(|n| testkit::seal(&testkit::module(n, &[BLR]), &keys, &[1; 16]));
         let big: Vec<u8> = (0..big).map(|i| ((i * 31) >> 3) as u8).collect();
+        let big = pack(&[
+            ("ui_mp/menudef.h", b"#define CG_BAR 89\r\n"),
+            ("mp/codmaps.arena", b"{ map \"mp_ours\" gametype \"dm hqt\" }"),
+            ("sound/big.wav", &big),
+        ]);
         let pkg = testkit::debug_pkg(&[
             ("PARAM.SFO", &sfo),
             ("USRDIR/", b""),
@@ -231,4 +258,83 @@ fn the_real_game_killed_twenty_times() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     println!("stopped {stopped} of 20; the last run: {}", json(&o).last().unwrap());
     assert!(verifies(&out) && stopped >= 15);
+}
+
+/// A made-up United Offensive, as it lies in the folder of the PC's game, among things that are not the makers'.
+fn expansion(folder: &Path) {
+    let uo = folder.join("UO");
+    std::fs::create_dir_all(&uo).unwrap();
+    let put = |name: &str, files: &[(&str, &[u8])]| std::fs::write(uo.join(name), pack(files)).unwrap();
+    put(
+        "PakUO00.pk3",
+        &[
+            ("maps/mp/mp_foy.bsp", b"old"),
+            ("maps/bastogne1.bsp", b"alone"),
+            ("mp/codmaps.arena", b"{ map \"mp_ours\" gametype \"dm\" } { map \"mp_foy\" gametype \"ctf\" }"),
+        ],
+    );
+    put("pakuo01.pk3", &[("maps\\MP\\mp_foy.bsp", b"new"), ("ui_mp/menudef.h", b"#define CG_TANK 89\r\n")]);
+    put("pakuo02.pk3", &[("weapons/mp/bar_mp", b"gun"), ("weapons/sp/bar", b"gun")]);
+    put("pakuo03.pk3", &[("video/intro.roq", b"film"), ("sound/a.wav", b"numbered")]);
+    put("pakuo04.pk3", &[("autoexec.cfg", b"quit")]);
+    put("pakuo06_lowres.pk3", &[("skins/low.dds", b"low")]);
+    put("localized_english_pakuo00.pk3", &[("sound/a.wav", b"localized"), ("sound/b.wav", b"b")]);
+    std::fs::write(uo.join("zzzzz_cracked.pk3"), b"never opened").unwrap();
+}
+
+fn add_uo(g: &Game, from: &str) -> Output {
+    let mut c = exporter();
+    c.arg("uo").arg("--from").arg(g.path(from)).arg("--out").arg(g.path("out")).args(["--progress", "json"]);
+    c.output().unwrap()
+}
+
+#[test]
+fn united_offensive_is_added() {
+    let g = Game::new();
+    expansion(&g.path("pc"));
+    let code =
+        |o: &Output| (o.status.code().unwrap(), json(o).last().unwrap()["code"].as_str().unwrap_or("").to_string());
+    assert_eq!(code(&add_uo(&g, "pc")), (12, "no-build".into()), "the game itself comes first");
+    assert!(g.build("json", &["right.rap"]).status.success());
+    let plain = contents(&g.path("out/game"));
+
+    let o = add_uo(&g, "pc");
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(json(&o).iter().any(|l| l["type"] == "warning" && l["code"] == "unknown-uo"));
+    let made = g.path("out/game/uo/pakuo.pk3");
+    let (mut names, maps) = unpack(&made, "mp/codmaps.arena");
+    names.sort();
+    let want = [
+        "maps\\MP\\mp_foy.bsp",
+        "mp/codmaps.arena",
+        "sound/a.wav",
+        "sound/b.wav",
+        "ui_mp/menudef.h",
+        "weapons/mp/bar_mp",
+    ];
+    assert_eq!(names, want);
+    assert!(maps.contains("mp_ours") && maps.contains("mp_foy") && !maps.contains("hqt"), "{maps}");
+    assert!(unpack(&made, "ui_mp/menudef.h").1.contains("CG_TANK 189"));
+    assert_eq!(unpack(&made, "sound/a.wav").1, "numbered");
+    assert!(verifies(&g.path("out")));
+
+    // Again: nothing to do. The game set up again keeps it. Both in one go give the same.
+    let first = (std::fs::read(&made).unwrap(), std::fs::read(g.path("out/manifest.json")).unwrap());
+    let time = std::fs::metadata(&made).unwrap().modified().unwrap();
+    assert!(add_uo(&g, "pc/UO").status.success() && g.build("json", &["right.rap"]).status.success());
+    assert_eq!(std::fs::metadata(&made).unwrap().modified().unwrap(), time);
+    assert_eq!(first, (std::fs::read(&made).unwrap(), std::fs::read(g.path("out/manifest.json")).unwrap()));
+    let mut c = command(&g.path("game.pkg"), &g.path("ps3.keys"), &g.path("right.rap"), &g.path("both"));
+    assert!(c.arg("--uo").arg(g.path("pc")).output().unwrap().status.success());
+    assert_eq!(contents(&g.path("both/game")), contents(&g.path("out/game")));
+    assert_eq!(contents(&g.path("out/game")).len(), plain.len() + 1, "the console's own files are left alone");
+
+    // What is wrong with the folder is told.
+    std::fs::create_dir(g.path("empty")).unwrap();
+    assert_eq!(code(&add_uo(&g, "empty")), (10, "no-uo".into()));
+    std::fs::write(g.path("pc/UO/pakuo02.pk3"), b"not an archive").unwrap();
+    assert_eq!(code(&add_uo(&g, "pc")), (10, "damaged-uo".into()));
+    std::fs::remove_file(g.path("pc/UO/pakuo02.pk3")).unwrap();
+    assert_eq!(code(&add_uo(&g, "pc")), (10, "incomplete-uo".into()));
+    assert!(verifies(&g.path("out")), "what was there stays");
 }

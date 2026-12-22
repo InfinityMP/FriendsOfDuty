@@ -1,0 +1,30 @@
+# Friends of Duty's leaderboards on Infinity: one SQLite file behind a TLS proxy (deploy/infinity/README.md). For a
+# server of your own, edit --url, and give the game FOD_RECORDS.
+[Unit]
+Description=Friends of Duty records (leaderboards)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=friendsofduty
+Group=friendsofduty
+ExecStart=/usr/local/bin/fod-records --db /var/lib/friendsofduty/records.db --url https://friendsofduty.infinitymp.dev \
+    --bind 127.0.0.1:7310
+Environment=RUST_LOG=info
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+StateDirectory=friendsofduty
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

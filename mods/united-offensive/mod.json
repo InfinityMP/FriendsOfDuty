@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "id": "united-offensive",
+  "name": "United Offensive",
+  "version": "1",
+  "about": "The multiplayer of Call of Duty: United Offensive, with its maps, weapons and ways to play, from the player's own copy of it.",
+  "mode": true,
+  "plugin": "fod_uo",
+  "needs": ["uo"]
+}

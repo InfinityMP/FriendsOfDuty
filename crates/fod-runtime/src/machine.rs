@@ -30,6 +30,23 @@ pub struct Machine {
     /// The folder the exporter made (its `game/`), and the player's own, where the game writes.
     pub game: PathBuf,
     pub user: PathBuf,
+    pub packs: Vec<Pack>,
+}
+
+/// An archive of files that is not among the game's own, and is shown to the game as if it were.
+#[derive(Clone, Debug)]
+pub struct Pack {
+    /// Its name in the game's `main` folder. Of two files with one name the game takes the one in the archive that comes
+    /// later in the alphabet; those that begin with `localized_` count least.
+    pub name: String,
+    pub path: PathBuf,
+}
+
+/// What mods add to the game before it starts.
+#[derive(Default)]
+pub struct More {
+    pub packs: Vec<Pack>,
+    pub hooks: Vec<crate::hooks::Request>,
 }
 
 // SAFETY: the pointers in `host` are to code and to the table of `loaded`, which never change.
@@ -90,6 +107,8 @@ impl Region {
         if at.checked_add(size)? > self.to {
             return None;
         }
+        // Opening again may make watched pages writable without telling: they are said to be written first.
+        crate::watch::open(at, size);
         machine().memory.open(at, size).ok()?;
         guest::bytes(at, size as usize).fill(0);
         used.insert(at, size);
@@ -119,10 +138,11 @@ pub fn small(size: u32) -> u32 {
     at
 }
 
-pub fn start(stored: Stored, game: PathBuf, user: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+pub fn start(stored: Stored, game: PathBuf, user: PathBuf, more: More) -> Result<(), Box<dyn std::error::Error>> {
     let mut loaded = Loaded::new(&stored.program)?;
     loaded.replace_jumps(crate::game::SET_JUMP, crate::game::LONG_JUMP)?;
     loaded.replace(crate::game::SIDES, crate::game::sides)?;
+    crate::hooks::install(&mut loaded, more.hooks)?;
     let memory = Memory::new()?;
     guest::set_start(memory.start());
     for i in &stored.images {
@@ -136,7 +156,7 @@ pub fn start(stored: Stored, game: PathBuf, user: PathBuf) -> Result<(), Box<dyn
     };
     let imports = stored.images.iter().flat_map(|i| &i.imports).map(import).collect();
     let host = Host { functions: loaded.table(), interpret, system_call, import: call_import, unknown };
-    let m = Machine { memory, loaded, host, images: stored.images, imports, game, user };
+    let m = Machine { memory, loaded, host, images: stored.images, imports, game, user, packs: more.packs };
     MACHINE.set(m).map_err(|_| "a game is already running in this process")?;
     report::watch_for_faults();
     place(&machine().images[0]);
@@ -150,6 +170,7 @@ pub fn place(i: &Image) {
 
 /// Runs the main program to its end, on the calling thread.
 pub fn run(arguments: &[&str]) -> ! {
+    crate::calls::set_main();
     let image = &machine().images[0];
     let mut c = threads::first(image.tls);
     // The arguments: 8-byte pointers, then the texts.
@@ -270,7 +291,7 @@ unsafe extern "C" fn unknown(cpu: *mut Cpu) {
     match own {
         Some((name, call)) if at >= OURS => {
             let given = std::array::from_fn(|n| c.gpr[3 + n]);
-            c.gpr[3] = call(c);
+            c.gpr[3] = crate::calls::waiting(cpu, || call(c));
             trace(c, name, given, true);
         }
         _ => report::stop(c, &format!("a call to {at:#x}, where no function is")),

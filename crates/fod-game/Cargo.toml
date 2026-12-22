@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 fod-codegen.workspace = true
+fod-mods.workspace = true
 fod-overlay.workspace = true
 fod-runtime.workspace = true
 clap.workspace = true

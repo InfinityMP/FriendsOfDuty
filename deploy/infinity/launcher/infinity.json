@@ -1,0 +1,32 @@
+{
+  "id": "friendsofduty",
+  "stage": "beta",
+  "channel": "fork",
+  "name": "Call of Duty Classic",
+  "short_name": "CoD Classic",
+  "version": "VERSION",
+  "server_game": "friendsofduty",
+  "rooms": { "join": { "FOD_INFINITY_JOIN": "{room}" }, "records": "https://friendsofduty.infinitymp.dev" },
+  "tile_seed": "#9",
+  "accent": "#c9a35b",
+  "repo": "InfinityMP/FriendsOfDuty",
+  "accepted_repos": ["InfinityMP/FriendsOfDuty"],
+  "known_repos": [],
+  "protocol": "recomplauncher",
+  "front_end": { "program": ["fod-launcher.exe", "fod-launcher"] },
+  "proof": ["fod-game.exe", "fod-game"],
+  "version_file": "VERSION",
+  "disk_bytes": 5368709120,
+  "setup_minutes": 5,
+  "update_rebuilds": false,
+  "packages": {
+    "windows-x64": [
+      { "repo": "InfinityMP/FriendsOfDuty", "tag": "vVERSION", "name": "friends-of-duty-windows-x64.zip", "size": 0, "sha256": "SHA256",
+        "kind": "zip", "strip": "", "avx2": false }
+    ],
+    "linux-x64": [
+      { "repo": "InfinityMP/FriendsOfDuty", "tag": "vVERSION", "name": "friends-of-duty-linux-x64.zip", "size": 0, "sha256": "SHA256",
+        "kind": "zip", "strip": "", "avx2": false }
+    ]
+  }
+}

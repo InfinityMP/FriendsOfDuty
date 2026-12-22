@@ -1,0 +1,28 @@
+[package]
+name = "fod-mods"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Finds the player's mods, loads them, and answers what they ask of the game."
+
+[lints]
+workspace = true
+
+[features]
+default = ["host"]
+# The part that is in the game itself.
+host = ["dep:fod-net", "dep:fod-ppu", "dep:fod-plugin", "dep:fod-runtime", "dep:libloading", "dep:zip"]
+
+[dependencies]
+fod-net = { workspace = true, optional = true }
+fod-ppu = { workspace = true, optional = true }
+fod-plugin = { workspace = true, optional = true }
+fod-runtime = { workspace = true, optional = true }
+libloading = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+zip = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true

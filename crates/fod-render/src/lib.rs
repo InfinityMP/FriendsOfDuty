@@ -18,7 +18,7 @@ use fod_overlay::figures::Figures;
 use fod_overlay::{Overlay, Picture};
 use fod_runtime::gcm::{Buffer, Draw, LOCAL, LOCAL_SIZE, Renderer, State, address};
 use fod_runtime::pace::Costs;
-use fod_runtime::{game, guest, report};
+use fod_runtime::{game, guest, report, watch};
 use over::{Over, Shown};
 use pipeline::{Key, Pipelines};
 use resident::{List, ListKey, Lists, Vertices};
@@ -63,7 +63,14 @@ struct Loaded {
     used: u64,
     /// The button it is a picture of. Ours is shown instead.
     button: Option<Button>,
+    /// Since when its memory is watched for writes (`watch::watch`): until one comes, it need not be read again.
+    watched: Option<u64>,
+    /// How many times in a row its contents were found changed.
+    changes: u8,
 }
+
+/// A texture found changed this many times in a row is read each time, and not watched: every look would cost a stop.
+const BUSY: u8 = 3;
 
 /// A window's size, given by its owner and read at every picture: width in the high half, height in the low one.
 pub type Size = Arc<AtomicU64>;
@@ -599,6 +606,10 @@ impl Screen {
         let (frame, change) = (self.frame, self.change);
         if let Some(l) = self.textures.get_mut(&t) {
             l.used = frame;
+            // The game says textures changed, but nothing was written where this one is: it is as it was.
+            if l.seen != change && l.watched.is_some_and(|w| !watch::written(t.address, l.size, w)) {
+                l.seen = change;
+            }
             if l.seen == change {
                 return match l.button {
                     Some(b) => self.button(b, &t),
@@ -607,14 +618,20 @@ impl Screen {
             }
         }
         let (pictures, size) = t.pictures();
+        let busy = self.textures.get(&t).is_some_and(|l| l.changes >= BUSY);
+        // Watched before it is read, so that no write falls between.
+        let watched = (!busy).then(|| watch::watch(t.address, size as u32));
         let memory: &[u8] = guest::bytes(t.address, size);
         let start = Instant::now();
         let hash = xxhash_rust::xxh3::xxh3_64(memory);
         self.costs.textures.1 += start.elapsed();
         self.costs.read += memory.len();
+        let changes = self.textures.get(&t).map_or(0, |l| l.changes.saturating_add(1));
         if let Some(l) = self.textures.get_mut(&t) {
             l.seen = change;
+            l.watched = watched;
             if l.hash == hash {
+                l.changes = 0;
                 return match l.button {
                     Some(b) => self.button(b, &t),
                     None => (l.id, l.view.clone()),
@@ -678,7 +695,17 @@ impl Screen {
         self.costs.textures.0 += 1;
         self.costs.textures.1 += start.elapsed();
         let id = self.id();
-        let new = Loaded { id, view: view.clone(), hash, seen: change, size: size as u32, used: frame, button };
+        let new = Loaded {
+            id,
+            view: view.clone(),
+            hash,
+            seen: change,
+            size: size as u32,
+            used: frame,
+            button,
+            watched,
+            changes,
+        };
         if let Some(old) = self.textures.insert(t, new) {
             self.forget(&[old]);
         }

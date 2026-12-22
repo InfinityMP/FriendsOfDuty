@@ -3,6 +3,7 @@
 
 use fod_codegen::Host;
 use fod_codegen::file::{self, Stored};
+use fod_codegen::hook::Hook;
 use fod_codegen::program::{Options, Part, compile};
 use fod_codegen::run::{Loaded, Memory};
 use fod_container::image::{Image, Import};
@@ -351,4 +352,88 @@ fn a_jump_out_of_functions() {
         unsafe { loaded.call(&mut c, starts[0]) };
         assert_eq!((c.gpr[3] as i64, c.gpr[1], c.gpr[31]), (result, STACK.into(), 31), "{value}");
     }
+}
+
+thread_local! {
+    /// For hooks, which are given only their own record.
+    static LOADED: RefCell<Option<&'static Loaded>> = const { RefCell::new(None) };
+}
+
+/// Notes what goes in and out, and as its number says changes one of them or leaves the function out.
+extern "sysv64" fn watch(cpu: *mut Cpu, _: *mut u8, hook: &'static Hook) {
+    // SAFETY: generated code passes its register block.
+    let c = unsafe { &mut *cpu };
+    note(format!("{} in {}", hook.number, c.gpr[3] as i64));
+    match hook.number {
+        1 => c.gpr[3] += 1,
+        2 => {
+            c.gpr[3] = 9;
+            return;
+        }
+        _ => {}
+    }
+    let loaded = LOADED.with(|l| l.borrow().expect("set by the test"));
+    // SAFETY: inside the hook, with the registers it was given.
+    unsafe { loaded.call_original(c, hook) };
+    note(format!("{} out {}", hook.number, c.gpr[3] as i64));
+}
+
+/// Hooks see calls from other functions, from themselves, through registers and by jumps, and can stand in a row.
+#[test]
+fn hooks_see_every_call() {
+    // 0: r3 + (r3 - 1) + ... calling itself
+    let sum = vec![
+        cmpwi(0, 3, 0),
+        bc(IF_NOT, EQ, 2),
+        BLR,
+        stdu(1, 1, -128),
+        MFLR0,
+        std(0, 1, 144),
+        std(31, 1, 120),
+        mr(31, 3),
+        addi(3, 3, -1),
+        CALL,
+        x(266, 3, 3, 31),
+        ld(31, 1, 120),
+        ld(0, 1, 144),
+        MTLR0,
+        addi(1, 1, 128),
+        BLR,
+    ];
+    // 1: jumps there for good; 2: calls it through a register
+    let jumps = vec![JUMP];
+    let through =
+        vec![stdu(1, 1, -128), MFLR0, std(0, 1, 144), mtctr(4), BCTRL, ld(0, 1, 144), MTLR0, addi(1, 1, 128), BLR];
+    let (image, starts) = image(&[sum, jumps, through]);
+    let analysis = analyze(&image);
+    let program = compile(&[Part { image: &image, analysis: &analysis }], &Options::default(), &|_, _| {}).unwrap();
+    let memory: &'static Memory = Box::leak(Box::new(Memory::new().unwrap()));
+    memory.open(CODE, STACK + 0x1000 - CODE).unwrap();
+    // SAFETY: opened just now, and longer than the image.
+    unsafe { memory.start().add(CODE as usize).copy_from(image.memory.as_ptr(), image.memory.len()) };
+    let run = |numbers: &[u32], at: u32, r3: u64| {
+        let mut loaded = Loaded::new(&program).unwrap();
+        for &n in numbers {
+            loaded.hook(starts[0], Box::leak(Box::new(Hook::new(starts[0], watch, n)))).unwrap();
+        }
+        assert!(loaded.hook(starts[0] + 4, Box::leak(Box::new(Hook::new(0, watch, 0)))).is_err());
+        let loaded: &'static Loaded = Box::leak(Box::new(loaded));
+        LOADED.with(|l| *l.borrow_mut() = Some(loaded));
+        let host = Host { functions: loaded.table(), interpret, system_call, import, unknown };
+        let mut c = Cpu { memory: memory.start(), host: std::ptr::from_ref(&host).cast(), ..Default::default() };
+        (c.gpr[1], c.gpr[2], c.gpr[3], c.gpr[4], c.gpr[31]) = (STACK.into(), TOC.into(), r3, starts[0].into(), 31);
+        // SAFETY: the program keeps to the memory opened above.
+        unsafe { loaded.call(&mut c, at) };
+        assert_eq!((c.gpr[1], c.gpr[2], c.gpr[31]), (STACK.into(), TOC.into(), 31), "a register was not kept");
+        (c.gpr[3] as i64, SEEN.with(|v| std::mem::take(&mut *v.borrow_mut())))
+    };
+    for &at in &starts {
+        assert_eq!(run(&[], at, 3), (6, vec![]));
+        let seen = ["0 in 2", "0 in 1", "0 in 0", "0 out 0", "0 out 1", "0 out 3"].map(String::from).to_vec();
+        assert_eq!(run(&[0], at, 2), (3, seen));
+        assert_eq!(run(&[2], at, 5), (9, vec!["2 in 5".into()]));
+    }
+    // The later one is asked first, and passes on what it changed.
+    let (_, seen) = run(&[2, 1], starts[0], 5);
+    assert_eq!(seen, ["1 in 5", "2 in 6", "1 out 9"]);
 }

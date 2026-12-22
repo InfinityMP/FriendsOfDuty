@@ -1,0 +1,16 @@
+[package]
+name = "fod-duel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A mod for developers: deathmatches that play themselves, with kills and deaths to count."
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+fod-plugin.workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "fod-uo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "United Offensive as a mode of Friends of Duty: what the console's game lacks of it, on the plugin ABI alone."
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+fod-plugin.workspace = true

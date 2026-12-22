@@ -3,3 +3,4 @@
 pub mod build;
 pub mod game;
 pub mod report;
+pub mod uo;

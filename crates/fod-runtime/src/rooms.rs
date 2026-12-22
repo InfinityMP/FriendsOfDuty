@@ -10,11 +10,12 @@ use crate::libraries::later;
 use crate::machine::{self, Call, machine};
 use crate::report;
 use crate::syscalls::a;
+use fod_net::provider::Provider;
 use fod_net::room::{Attribute, Group, Listing, Member, Room, Settings, change};
 use fod_net::{Cause, Event, Net, Refusal};
 use fod_ppu::cpu::Cpu;
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Only the same game finds itself: "FD", and a number that goes up when copies no longer understand each other.
 const BUILD: u64 = 0x4644_0001;
@@ -77,10 +78,35 @@ fn state<R>(f: impl FnOnce(&mut State) -> R) -> R {
     f(lock(&STATE).get_or_insert_default())
 }
 
-/// The player's name: made up once, and kept in their folder. It never is that of the computer's user.
+/// Another network than the local one, as a plugin brings it.
+static PROVIDER: OnceLock<Arc<dyn Provider>> = OnceLock::new();
+/// The name a plugin gave the player.
+static GIVEN_NAME: OnceLock<String> = OnceLock::new();
+
+/// Has `provider` find rooms and carry what goes between players. Only before anybody wanted the network.
+pub fn provide(provider: Arc<dyn Provider>) -> bool {
+    NET.get().is_none() && PROVIDER.set(provider).is_ok()
+}
+
+/// The network a plugin brought, if one did: it may keep friends and leaderboards too.
+pub(crate) fn provider() -> Option<&'static Arc<dyn Provider>> {
+    PROVIDER.get()
+}
+
+/// The name others see for the player, instead of the one kept in their folder. Only before anybody wanted the
+/// network.
+pub fn rename(name: &str) -> bool {
+    NET.get().is_none() && fod_net::room::name(name).is_some() && GIVEN_NAME.set(name.into()).is_ok()
+}
+
+/// The player's name: given by a plugin, or made up once and kept in their folder. It never is that of the computer's
+/// user.
 fn name() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(|| {
+        if let Some(given) = GIVEN_NAME.get() {
+            return given.clone();
+        }
         let file = machine().user.join("name.txt");
         let kept = std::fs::read_to_string(&file).ok().and_then(|n| fod_net::room::name(n.trim()));
         kept.unwrap_or_else(|| {
@@ -97,10 +123,12 @@ static NET: OnceLock<Option<Net>> = OnceLock::new();
 
 /// The network, from the first time somebody wants to play with others.
 fn net() -> Option<&'static Net> {
-    let start = || match Net::start(name(), BUILD) {
+    let provider = PROVIDER.get().cloned();
+    let network = if provider.is_some() { "a mod's network" } else { "the local network" };
+    let start = || match Net::start_with(name(), BUILD, provider) {
         Ok(n) => {
-            report::log(&format!("on the local network as {}, port {}", n.name(), n.port()));
-            if !n.is_found() {
+            report::log(&format!("on {network} as {}, port {}", n.name(), n.port()));
+            if !n.is_found() && PROVIDER.get().is_none() {
                 report::log("all our ports are taken by others: nobody will find a room made here");
             }
             Some(n)
@@ -445,8 +473,16 @@ pub(crate) fn news(c: &mut Cpu) {
         match e {
             Event::Found(n, list) => {
                 if let Some((to, Some(search))) = state(|s| s.asked.remove(&n)) {
-                    report::log(&format!("rooms on the local network: {}", list.len()));
+                    report::log(&format!("rooms found: {}", list.len()));
                     answer(c, to, n, event::SEARCH, 0, Some(Blob::found(&list, &search)));
+                }
+            }
+            Event::Chosen(n, listing) => {
+                if let Some((to, Some(search))) = state(|s| s.asked.remove(&n)) {
+                    report::log("the room the player chose was found");
+                    let any =
+                        Search { first: 1, most: search.most.max(1), flags: (0, 0), numbers: Vec::new(), ..search };
+                    answer(c, to, n, event::SEARCH, 0, Some(Blob::found(&[listing], &any)));
                 }
             }
             Event::Entered(n, room, me) => {
@@ -462,7 +498,7 @@ pub(crate) fn news(c: &mut Cpu) {
                 report::log(&format!("the room was not entered: {why:?}"));
                 let error = match why {
                     Refusal::Full => 0x8002_2B19,
-                    Refusal::Kicked => 0x8002_2B08,
+                    Refusal::Kicked | Refusal::NotAllowed => 0x8002_2B08,
                     Refusal::NoAnswer => 0x8002_233C,
                     Refusal::NoSuchRoom | Refusal::OtherVersion | Refusal::NameTaken => 0x8002_2B13,
                 };

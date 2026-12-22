@@ -1,0 +1,13 @@
+[package]
+name = "fod-plugin"
+description = "The plugin ABI of Friends of Duty, and a safe way to use it from Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+cbindgen = { version = "0.29", default-features = false }

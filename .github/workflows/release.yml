@@ -39,19 +39,22 @@ jobs:
           persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
       - run: cargo test --workspace --locked --release
-      - run: cargo build --release --locked -p fod-launcher -p fod-updater -p fod-exporter -p fod-game
+      - run: cargo build --release --locked -p fod-launcher -p fod-updater -p fod-exporter -p fod-game -p fod-infinity -p fod-uo
       - name: Gather them
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p out
+          mkdir -p out pack
           for p in fod-launcher fod-updater fod-exporter fod-game; do
             cp "target/release/$p.exe" out/
           done
           cp README.md LICENSE out/
-          # A single file for people, while the updater takes the programs one at a time.
-          (cd out && 7z a -tzip ../friends-of-duty-windows-x64.zip ./*)
-          mv friends-of-duty-windows-x64.zip out/
+          # A single file, for people and for the Infinity Launcher: the programs, the mods that come with them, and
+          # the version, which the Infinity Launcher reads. The updater takes the programs one at a time.
+          cp out/* pack/
+          bash packaging/mods.sh target/release pack windows
+          printf '%s\n' "${GITHUB_REF_NAME#v}" > pack/VERSION
+          (cd pack && 7z a -tzip ../out/friends-of-duty-windows-x64.zip ./*)
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -80,12 +83,18 @@ jobs:
       - name: Gather them
         run: |
           set -euo pipefail
-          mkdir -p out
+          mkdir -p out pack
           cp target/FriendsOfDuty-x86_64.AppImage out/
           for p in fod-launcher fod-updater fod-exporter fod-game; do
             cp "target/x86_64-unknown-linux-gnu/release/$p" out/
+            cp "target/x86_64-unknown-linux-gnu/release/$p" pack/
           done
           cp README.md LICENSE out/
+          # As for Windows: one file with the mods and the version, for the Infinity Launcher.
+          cp README.md LICENSE pack/
+          bash packaging/mods.sh target/x86_64-unknown-linux-gnu/release pack linux
+          printf '%s\n' "${GITHUB_REF_NAME#v}" > pack/VERSION
+          (cd pack && zip -qr ../out/friends-of-duty-linux-x64.zip .)
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -112,14 +121,24 @@ jobs:
           cp parts/windows/* parts/linux/* out/
           cd out
           # Every name the launcher looks for must be here, or an update would stop halfway.
-          for name in fod-launcher.exe fod-updater.exe fod-exporter.exe fod-game.exe \
-                      FriendsOfDuty-x86_64.AppImage fod-launcher fod-updater fod-exporter fod-game; do
+          for name in fod-launcher.exe fod-updater.exe fod-exporter.exe fod-game.exe friends-of-duty-windows-x64.zip \
+                      FriendsOfDuty-x86_64.AppImage fod-launcher fod-updater fod-exporter fod-game \
+                      friends-of-duty-linux-x64.zip; do
             [ -s "$name" ] || { echo "::error::$name is missing from the release"; exit 1; }
           done
-          # Nothing of the game, no licence and no key is ever published.
-          if ls | grep -Eiq '\.(pkg|rap|rif|edat|keys|self|sprx|prx|fodimg)$'; then
+          # Nothing of the game, no licence and no key is ever published, loose or in the zips.
+          game='\.(pkg|rap|rif|edat|keys|self|sprx|prx|fodimg|pk3|iwd|ff)$'
+          if ls | grep -Eiq "$game"; then
             echo "::error::something of the game is in the release"; exit 1
           fi
+          for z in friends-of-duty-windows-x64.zip friends-of-duty-linux-x64.zip; do
+            if unzip -Z1 "$z" | grep -Eiq "$game"; then
+              echo "::error::something of the game is in $z"; exit 1
+            fi
+            for need in VERSION mods/infinity/mod.json mods/united-offensive/mod.json; do
+              unzip -Z1 "$z" | grep -qx "$need" || { echo "::error::$z has no $need"; exit 1; }
+            done
+          done
           sha256sum ./* > SHA256SUMS
           cat SHA256SUMS
       - name: Publish it
@@ -136,7 +155,10 @@ jobs:
             echo "Nothing of the game is in this release: you need your own package, licence and console keys."
             echo
             echo "- **Windows**: \`friends-of-duty-windows-x64.zip\`, or the four programs on their own."
-            echo "- **Linux and Steam Deck**: \`FriendsOfDuty-x86_64.AppImage\`, one file to copy over."
+            echo "- **Linux and Steam Deck**: \`FriendsOfDuty-x86_64.AppImage\`, one file to copy over, or"
+            echo "  \`friends-of-duty-linux-x64.zip\`."
+            echo
+            echo "Both come with their mods: Infinity, for playing online, and United Offensive, from your own copy of it."
             echo
             echo "Start \`fod-launcher\` (or the AppImage) and it will ask for your files."
             echo "A launcher already installed will offer this version by itself."

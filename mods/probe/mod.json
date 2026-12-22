@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "id": "probe",
+  "name": "Probe",
+  "version": "1",
+  "about": "For developers: uses everything the plugin ABI has in a real match, and tells what works.",
+  "plugin": "fod_probe",
+  "options": [
+    {"id": "number", "name": "A number", "type": "number", "default": 2.5, "min": 0, "max": 9},
+    {"id": "switch", "name": "A switch", "type": "switch", "default": true},
+    {"id": "word", "name": "A word", "type": "one", "default": "this", "of": ["this", "that"]},
+    {"id": "stay", "name": "Go on playing when it is done", "type": "switch", "default": false}
+  ]
+}

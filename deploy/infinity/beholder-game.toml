@@ -1,0 +1,17 @@
+# Beholder's entry for the game: in Beholder's games.toml (its tests count the games). It is also a whole games file by
+# itself, for a Beholder of your own: BEHOLDER_GAMES=beholder-game.toml. Beholder takes at most eight keys of meta.
+[[game]]
+id = "friendsofduty"
+title = "Friends of Duty"
+kind = "room"
+max_capacity = 64          # the most places a room says it has (the mod says at most 64)
+version = "exact"          # the release: a room is one release
+[game.meta]
+key = "string"             # the room's X25519 key for the encrypted line
+code = "string"            # the room's code: friends and the Infinity Launcher join by it
+r0 = "string"              # r0 to r5: the mode and what the game says about the room, deflated
+r1 = "string"
+r2 = "string"
+r3 = "string"
+r4 = "string"
+r5 = "string"

@@ -3,6 +3,7 @@
 use clap::{Parser, Subcommand};
 use fod_exporter::build::{self, Options};
 use fod_exporter::report::{self, Format};
+use fod_exporter::uo;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -29,6 +30,9 @@ enum Command {
         /// The console keys (docs/KEYS.md)
         #[arg(long)]
         keys: PathBuf,
+        /// The folder of your Call of Duty for the PC, to add its United Offensive too
+        #[arg(long)]
+        uo: Option<PathBuf>,
         /// Where the result goes
         #[arg(long)]
         out: PathBuf,
@@ -36,8 +40,23 @@ enum Command {
         #[arg(long)]
         progress: Option<Format>,
     },
+    /// Add United Offensive to a finished setup, from your Call of Duty for the PC
+    Uo {
+        /// The folder of your Call of Duty for the PC
+        #[arg(long)]
+        from: PathBuf,
+        /// The setup to add it to
+        #[arg(long)]
+        out: PathBuf,
+        /// As for `build`
+        #[arg(long)]
+        progress: Option<Format>,
+    },
     /// Show the steps of a setup and their weights
     Plan {
+        /// With the steps that add United Offensive
+        #[arg(long)]
+        uo: bool,
         #[arg(long)]
         json: bool,
     },
@@ -61,18 +80,21 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    let format = |asked| Format::choose(asked, std::env::var("RECOMPLAUNCHER").ok().as_deref());
     let exit = match Cli::parse().command {
-        Command::Build { pkg, unlock, raps, keys, out, progress } => {
-            let launcher = std::env::var("RECOMPLAUNCHER").ok();
-            let format = Format::choose(progress, launcher.as_deref());
-            build::run(&Options { pkg, unlock, raps, keys, out, format }, Box::new(std::io::stdout()))
+        Command::Build { pkg, unlock, raps, keys, uo, out, progress } => {
+            let format = format(progress);
+            build::run(&Options { pkg, unlock, raps, keys, uo, out, format }, Box::new(std::io::stdout()))
         }
-        Command::Plan { json: true } => {
-            println!("{}", report::plan());
-            0
-        }
-        Command::Plan { json: false } => {
-            report::STEPS.iter().for_each(|s| println!("{:<8} {:>3}  {}", s.id, s.weight, s.label));
+        Command::Uo { from, out, progress } => uo::run(&from, &out, format(progress), Box::new(std::io::stdout())),
+        Command::Plan { json, uo } => {
+            let more: &[report::Step] = if uo { &report::UO } else { &[] };
+            let steps = [&report::GAME, more].concat();
+            if json {
+                println!("{}", report::plan(&steps));
+            } else {
+                steps.iter().for_each(|s| println!("{:<9} {:>3}  {}", s.id, s.weight, s.label));
+            }
             0
         }
         Command::Status { out, json } => {

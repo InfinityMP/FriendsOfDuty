@@ -226,22 +226,42 @@ impl Wire for Listing {
         w.u64(self.id);
         put_name(w, &self.owner);
         w.u32(self.max).u32(self.flags).u16(self.players);
+        self.put_rest(w);
+    }
+    fn get(r: &mut Reader) -> Option<Self> {
+        let (id, owner, max, flags, players) = (r.u64()?, get_name(r)?, r.u32()?, r.u32()?, r.u16()?);
+        Self::get_rest(r, id, owner, max, flags, players)
+    }
+}
+
+impl Listing {
+    fn put_rest(&self, w: &mut Writer) {
         w.list(&self.groups, |w, g| {
             g.0.put(w);
             w.u32(g.1);
         });
         w.list(&self.numbers, put_number).list(&self.external, |w, a| a.put(w));
     }
-    fn get(r: &mut Reader) -> Option<Self> {
-        Some(Self {
-            id: r.u64()?,
-            owner: get_name(r)?,
-            max: r.u32()?,
-            flags: r.u32()?,
-            players: r.u16()?,
-            groups: r.list(|r| Some((Group::get(r)?, r.u32()?)))?,
-            numbers: r.list(get_number)?,
-            external: r.list(Attribute::get)?,
-        })
+
+    fn get_rest(r: &mut Reader, id: u64, owner: String, max: u32, flags: u32, players: u16) -> Option<Self> {
+        let groups = r.list(|r| Some((Group::get(r)?, r.u32()?)))?;
+        let (numbers, external) = (r.list(get_number)?, r.list(Attribute::get)?);
+        Some(Self { id, owner, max, flags, players, groups, numbers, external })
+    }
+
+    /// What the game wrote about the room for those outside, without its number, keeper, places and flags: for a
+    /// provider to carry as it is, beside those.
+    pub fn rest(&self) -> Vec<u8> {
+        let mut w = Writer(Vec::new());
+        self.put_rest(&mut w);
+        w.0
+    }
+
+    /// A room a provider found, from what it carried. None if `rest` is not what [`Listing::rest`] made.
+    pub fn with_rest(id: u64, owner: &str, max: u32, flags: u32, players: u16, rest: &[u8]) -> Option<Self> {
+        let mut r = Reader(rest);
+        let listing = Self::get_rest(&mut r, id, name(owner)?, max, flags, players)?;
+        r.end()?;
+        Some(listing)
     }
 }

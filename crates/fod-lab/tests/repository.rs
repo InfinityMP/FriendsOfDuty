@@ -4,7 +4,16 @@ use std::path::Path;
 use std::process::Command;
 
 /// Long hexadecimal texts that are no secret.
-const KNOWN: [&str; 4] = [
+const KNOWN: [&str; 12] = [
+    // SHA-256 of the archives of United Offensive's last official version, by which the exporter knows them.
+    "55c99e2c77e12e2fff10d4df09596d14340fddc0f88e0e61a4375f298ea77731",
+    "d7a8684d05019c7d1614a5b439808879bcdc456de8fb439443f1e2124a6dcac3",
+    "2d72e35df8f9f999dffe715a1a78b3345710bd82c4d2d903a1f7a3ff3a482b84",
+    "d16dc9a29ede6d6f887c0fcad3d0b7c5974ae2afc2de0cb87789e77e7f193104",
+    "f9e85eefc13c30e6edba9c63820dda013c212b7e83e9429237db02b529a4af06",
+    "0404829033a01aa9914b5b95a9029fa67e85e73c10422eb27ae37f753f2e4a9c",
+    "3d03816e18c460cfd4d4a9c70d04fa959f69953d4afd57317332e289255b71c2",
+    "38fa7e0813fb3d82c51a2809ac85ec059ef0673478a31bd237d466521bc200b0",
     // SHA-256 of the two packages.
     "a478a73904a9fcf3a5009d00235b72c9bec0108335cb2e0d649c712ffa51e532",
     "3721dc01a901e0c6580ce4202990c6569d8f81683c212aeb4218470f4b1e176f",
@@ -42,9 +51,11 @@ fn problem(path: &str, bytes: &[u8]) -> Option<String> {
     if path == "Cargo.lock" {
         return None; // checksums of our dependencies
     }
+    // The commit a dependency is pinned to, in a manifest.
+    let pinned = |w: &str| path.ends_with("Cargo.toml") && w.len() == 40 && text.contains(&format!("rev = \"{w}\""));
     let secret = text.split(|c: char| !c.is_ascii_hexdigit()).find(|w| {
         let made_up = |w: &str| w.as_bytes().chunks(2).all(|p| p == &w.as_bytes()[..2]);
-        w.len() >= 32 && !made_up(w) && !KNOWN.contains(w)
+        w.len() >= 32 && !made_up(w) && !KNOWN.contains(w) && !pinned(w)
     });
     // Never print the value itself.
     secret.map(|w| format!("{} hexadecimal digits in a row, which may be a key", w.len()))
@@ -82,6 +93,9 @@ fn the_check_sees_what_it_should() {
     assert!(problem("a.txt", b"SCE\0 and more than sixteen bytes").is_some());
     assert!(problem("a.rs", format!("let key = \"{key}\"; // text").as_bytes()).is_some());
     assert!(problem("a.rs", b"fn main() { println!(\"hello\"); }").is_none());
+    let rev = format!("x = {{ git = \"https://example.org/x\", rev = \"{}\" }}", "0123456789abcdef0123".repeat(2));
+    assert!(problem("a/Cargo.toml", rev.as_bytes()).is_none(), "a commit");
+    assert!(problem("a/b.rs", rev.as_bytes()).is_some(), "only in a manifest");
     let png = b"\x89PNG\r\n\x1a\n and some more of it";
     assert!(problem("crates/fod-launcher/pictures/logo.png", png).is_none());
     assert!(problem("assets/launcher-ready.png", png).is_none());

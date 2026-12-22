@@ -3,8 +3,8 @@
 //! It can be killed at any moment. A file is written aside and renamed when whole, and recorded after that; the next run
 //! keeps what is recorded.
 
-use crate::game;
-use crate::report::{Failure, Format, Reporter, State, replace};
+use crate::report::{Failure, Format, Reporter, State, Step, replace};
+use crate::{game, report, uo};
 use fod_codegen::file::{self, Stored};
 use fod_codegen::program::{self, Part, Program};
 use fod_container::image::Image;
@@ -38,6 +38,8 @@ pub struct Options {
     pub unlock: Option<PathBuf>,
     pub raps: Vec<PathBuf>,
     pub keys: PathBuf,
+    /// The player's Call of Duty for the PC, to add its United Offensive too.
+    pub uo: Option<PathBuf>,
     pub out: PathBuf,
     pub format: Format,
 }
@@ -50,6 +52,9 @@ pub struct Manifest {
     pub package: String,
     /// The game's files, below `game/`.
     pub files: BTreeMap<String, FileRecord>,
+    /// United Offensive, where the player added it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uo: Option<uo::Record>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -58,9 +63,9 @@ pub struct FileRecord {
     pub sha256: String,
 }
 
-struct Folders {
-    game: PathBuf,
-    work: PathBuf,
+pub(crate) struct Folders {
+    pub game: PathBuf,
+    pub work: PathBuf,
     manifest: PathBuf,
 }
 
@@ -68,14 +73,31 @@ fn folders(out: &Path) -> Folders {
     Folders { game: out.join("game"), work: out.join(".fod-build"), manifest: out.join("manifest.json") }
 }
 
-fn io(path: &Path) -> impl Fn(std::io::Error) -> Failure + '_ {
+pub(crate) fn io(path: &Path) -> impl Fn(std::io::Error) -> Failure + '_ {
     move |e| Failure::io(path, &e)
 }
 
 /// Runs the whole build and reports it. Returns the exit code.
 pub fn run(options: &Options, stdout: Box<dyn Write + Send>) -> u8 {
+    let more: &[Step] = if options.uo.is_some() { &report::UO } else { &[] };
+    guarded(&options.out, options.format, &[&report::GAME, more].concat(), stdout, |f, r| {
+        // Told at once, not after the long steps.
+        let archives = options.uo.as_deref().map(uo::find).transpose()?;
+        steps(options, f, r)?;
+        archives.map_or(Ok(()), |a| uo::steps(&a, f, r))
+    })
+}
+
+/// Does `work` with the folder to itself, and reports it. Returns the exit code.
+pub(crate) fn guarded(
+    out: &Path,
+    format: Format,
+    plan: &[Step],
+    stdout: Box<dyn Write + Send>,
+    work: impl FnOnce(&Folders, &Reporter) -> Result<(), Failure>,
+) -> u8 {
     let started = Instant::now();
-    let f = folders(&options.out);
+    let f = folders(out);
     let lock = match std::fs::create_dir_all(&f.work).map_err(io(&f.work)).and_then(|()| take_lock(&f.work)) {
         Ok(lock) => lock,
         Err(e) => {
@@ -83,8 +105,8 @@ pub fn run(options: &Options, stdout: Box<dyn Write + Send>) -> u8 {
             return e.exit;
         }
     };
-    let reporter = Reporter::start(options.format, f.work.join("state.json"), stdout);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| steps(options, &f, &reporter)));
+    let reporter = Reporter::start(format, plan, f.work.join("state.json"), stdout);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&f, &reporter)));
     let result = result.unwrap_or_else(|p| {
         let what = p.downcast_ref::<String>().cloned().or(p.downcast_ref::<&str>().map(|s| s.to_string()));
         Err(Failure::internal("panic", what.unwrap_or_else(|| "unknown".into())))
@@ -100,7 +122,7 @@ pub fn run(options: &Options, stdout: Box<dyn Write + Send>) -> u8 {
         e
     });
     let exit = result.as_ref().map_or_else(|e| e.exit, |()| 0);
-    reporter.finish(result.as_ref().map(|_| ()), started.elapsed().as_secs(), &options.out);
+    reporter.finish(result.as_ref().map(|_| ()), started.elapsed().as_secs(), out);
     drop(lock);
     exit
 }
@@ -230,12 +252,17 @@ fn verify(o: &Options, f: &Folders, r: &Reporter) -> Result<Input, Failure> {
         .map(|e| e.size)
         .sum::<u64>()
         + SPARE;
+    has_room(f, need)?;
+    Ok(Input { pkg, hash, keys, licences })
+}
+
+pub(crate) fn has_room(f: &Folders, need: u64) -> Result<(), Failure> {
     let free = fs4::available_space(&f.work).map_err(io(&f.work))?;
     if free < need {
         let text = format!("not enough space on the disk: {} MB more is needed", (need - free).div_ceil(1 << 20));
         return Err(Failure { exit: 11, code: "disk-full", input: None, text });
     }
-    Ok(Input { pkg, hash, keys, licences })
+    Ok(())
 }
 
 /// The package that unlocks the full game: optional, and only checked.
@@ -254,14 +281,14 @@ fn check_unlock(path: &Path, keys: &KeySet, licences: &[Key16], r: &Reporter) ->
     Ok(())
 }
 
-fn read_manifest(f: &Folders) -> Option<Manifest> {
+pub(crate) fn read_manifest(f: &Folders) -> Option<Manifest> {
     serde_json::from_slice(&std::fs::read(&f.manifest).ok()?).ok().filter(|m: &Manifest| m.v == 1)
 }
 
 fn unpack(input: &mut Input, f: &Folders, r: &Reporter) -> Result<(), Failure> {
     r.step("unpack");
     let old = read_manifest(f).filter(|m| m.package == input.hash).unwrap_or_default();
-    let mut manifest = Manifest { v: 1, package: input.hash.clone(), files: BTreeMap::new() };
+    let mut manifest = Manifest { v: 1, package: input.hash.clone(), files: BTreeMap::new(), uo: old.uo };
     let entries: Vec<_> = input.pkg.entries.iter().filter(|e| !e.folder && game::is_data(&e.path)).cloned().collect();
     // Keep what is recorded and still has its size; `verify` is there to read the files again in full.
     for e in &entries {
@@ -307,7 +334,7 @@ fn unpack(input: &mut Input, f: &Folders, r: &Reporter) -> Result<(), Failure> {
     save_manifest(f, &manifest)
 }
 
-fn save_manifest(f: &Folders, m: &Manifest) -> Result<(), Failure> {
+pub(crate) fn save_manifest(f: &Folders, m: &Manifest) -> Result<(), Failure> {
     let text = serde_json::to_vec_pretty(m).map_err(|e| Failure::internal("manifest", e.to_string()))?;
     replace(&f.manifest, &text).map_err(io(&f.manifest))
 }
@@ -417,14 +444,15 @@ pub fn check(out: &Path) -> Result<Vec<String>, Failure> {
         });
     };
     let mut wrong = Vec::new();
-    for (path, record) in &manifest.files {
-        let hash = File::open(f.game.join(path)).and_then(|mut file| {
+    let uo = manifest.uo.iter().map(|u| (uo::ARCHIVE.to_string(), &u.file));
+    for (path, record) in manifest.files.iter().map(|(p, r)| (p.clone(), r)).chain(uo) {
+        let hash = File::open(f.game.join(&path)).and_then(|mut file| {
             let mut h = Sha256::new();
             std::io::copy(&mut file, &mut h)?;
             Ok(hex(&h.finalize()))
         });
         if hash.ok().as_ref() != Some(&record.sha256) {
-            wrong.push(path.clone());
+            wrong.push(path);
         }
     }
     Ok(wrong)

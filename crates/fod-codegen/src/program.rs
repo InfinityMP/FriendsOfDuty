@@ -38,6 +38,11 @@ pub struct Program {
 
 const ALIGN: usize = 16;
 
+/// What every function of the game begins with: two instructions that do nothing. Everybody who calls the function, or
+/// jumps to it, comes through here, so a jump written over them (`run::Loaded::hook`) misses nobody, and the function
+/// itself is still whole behind them.
+pub const ENTRY: [u8; 16] = [0x0F, 0x1F, 0x84, 0, 0, 0, 0, 0, 0x0F, 0x1F, 0x84, 0, 0, 0, 0, 0];
+
 /// The processor we compile for: x86-64 with AVX2, FMA and BMI2, the same everywhere so the result is too.
 fn processor() -> Result<OwnedTargetIsa, Error> {
     let fail = |e: String| Error::Compile(0, e);
@@ -131,18 +136,20 @@ pub fn compile(parts: &[Part], options: &Options, progress: &(dyn Fn(u64, u64) +
         .collect::<Result<_, Error>>()?;
 
     let mut code: Vec<u8> = Vec::with_capacity(pieces.iter().map(|p| p.code.len() + ALIGN).sum());
-    let mut add = |piece: &Piece| {
+    let mut add = |piece: &Piece, entry: &[u8]| {
         // Filled with breakpoints: nothing should ever run between functions.
         code.resize(code.len().next_multiple_of(ALIGN), 0xCC);
+        let at = code.len() as u32;
+        code.extend(entry);
         code.extend(&piece.code);
-        (code.len() - piece.code.len()) as u32
+        at
     };
-    let places: Vec<u32> = pieces.iter().map(&mut add).collect();
-    let enter = add(&enter_piece(&isa)?);
-    let unknown = add(&unknown_piece(&isa)?);
+    let places: Vec<u32> = pieces.iter().map(|p| add(p, &ENTRY)).collect();
+    let enter = add(&enter_piece(&isa)?, &[]);
+    let unknown = add(&unknown_piece(&isa)?, &[]);
     for (piece, &at) in pieces.iter().zip(&places) {
         for &(offset, to) in &piece.calls {
-            let from = at + offset;
+            let from = at + ENTRY.len() as u32 + offset;
             let distance = places[to as usize].wrapping_sub(from + 4);
             code[from as usize..][..4].copy_from_slice(&distance.to_le_bytes());
         }

@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 const MAGIC: &[u8; 8] = b"FODIMAGE";
 /// Goes up with every change of this file or of the generated code's meaning; an older file is made again.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// Blanks the console's own instructions, which nobody needs once they are translated: the file keeps no copy of them.
 /// What was not translated stays: data between functions, and code nothing leads to, for the interpreter.

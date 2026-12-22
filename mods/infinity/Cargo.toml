@@ -1,0 +1,43 @@
+[package]
+name = "fod-infinity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Playing online on Infinity: rooms on Beholder, a path through any router, encrypted lines, proven names."
+
+[lib]
+# rlib too: for the example that tries it without the game.
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[features]
+# For tests and tries, never the game's: a signer of tokens as the Identity Provider's, and a writer of made-up account
+# files.
+issuer = []
+
+[[example]]
+name = "test_account"
+required-features = ["issuer"]
+
+[dependencies]
+fod-plugin.workspace = true
+# Beholder's client (MIT): STUN, punching and the relay on the game's own socket. Pinned: we use its C functions.
+beholder-client = { git = "https://github.com/InfinityMP/beholder", rev = "53981b7a9a57da7e944dcfc18083b1d17b274b0c" }
+# The same HTTPS client as Beholder's, so there is only one.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+serde_json.workspace = true
+base64 = "0.22"
+getrandom = "0.3"
+sha2.workspace = true
+hkdf = "0.12"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+chacha20poly1305 = "0.10"
+ed25519-dalek = "2"
+# What the game says about a room, made short enough for a listing.
+miniz_oxide = "0.8"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

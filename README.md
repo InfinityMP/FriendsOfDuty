@@ -37,7 +37,7 @@ All of it is Rust.
 > An independent, open-source project, **not made, approved or supported by Activision, Infinity Ward or Sony**.
 > It never contacts their servers. All trademarks belong to their owners.
 
-> **Local play works today. Online play is not there yet.**
+> **Local play works today, and online play on Infinity is in beta.**
 
 ## Contents
 
@@ -102,10 +102,16 @@ game up takes seconds there, and a match holds 60 pictures a second.
 
 ### Playing with others
 
-Everybody chooses Play Online and the same kind of match. The first makes a room and the others find it; when
-everybody is ready, the match begins. Each player gets a made-up name, which can be changed in `user/name.txt`
-beside the game. Your system may ask once whether the program may use the network. **What goes between the
-computers is not encrypted.**
+**Online, through Infinity.** Started from the Infinity Launcher, signed in with your Infinity account, the game
+plays online with the Infinity mod that comes with it ([`mods/infinity`](mods/infinity/README.md)): Play Online finds
+rooms of players anywhere, through any router, on an encrypted line, and every name is the player's Infinity
+gamertag. Invite Friends in a lobby invites your Infinity friends, and their invitations show on your menus. Ranked
+matches keep the game's leaderboards on Infinity, and begin once two players are ready.
+
+**On a local network**, without the mod: everybody chooses Play Online and the same kind of match. The first makes a
+room and the others find it; when everybody is ready, the match begins. Each player gets a made-up name, which can be
+changed in `user/name.txt` beside the game. Your system may ask once whether the program may use the network. **What
+goes between the computers on a local network is not encrypted.**
 
 ### Keeping it up to date
 
@@ -127,7 +133,9 @@ the whole of it is put back. It never touches a copy your system's package manag
 | The launcher: your files, setting up, and Play | done; options and mods not yet |
 | Keeping itself up to date | done |
 | Local network: finding each other, lobbies, matches | works between copies on one computer; two machines not tried yet |
-| Plugins, online play, voices | not started |
+| Plugins: a public ABI for code and file mods | done |
+| Online on Infinity: rooms, encrypted lines, friends, invitations, leaderboards | beta: two players tried on one computer |
+| Voices | not started |
 
 ## Controls
 

@@ -22,6 +22,24 @@ const EVENT_MOUSE: u64 = 3;
 /// `setjmp` and `longjmp`.
 pub(crate) const SET_JUMP: u32 = 0x35_8D48;
 pub(crate) const LONG_JUMP: u32 = 0x35_8E6C;
+
+/// A part of the game that is loaded beside the main program.
+pub(crate) struct Part {
+    /// Where its image begins.
+    pub image: u32,
+    /// Where the main program keeps what it knows of it, or 0 while it is not loaded.
+    pub at: u32,
+}
+
+/// The menus, what is seen of a match, and the match.
+pub(crate) const PARTS: [Part; 3] = [
+    Part { image: 0x200_0000, at: 0x16E_10F8 },
+    Part { image: 0x240_0000, at: 0x16B_82C8 },
+    Part { image: 0x2A0_0000, at: 0x9C_471C },
+];
+/// The one of them that runs now, as the main program sees it.
+pub(crate) const PARTS_RUNNING: u32 = 0x9C_4730;
+
 /// Works out the four planes at the sides of what the soldier sees. The game draws nothing that is beyond one.
 pub(crate) const SIDES: u32 = 0x27_8D08;
 /// Where the game keeps what it knows of the picture it draws.
@@ -208,6 +226,15 @@ pub(crate) fn call(c: &mut Cpu, function: u32, toc: u32, with: &[u64]) -> u64 {
     result
 }
 
+/// Something of ours to do in every turn of the game's main thread.
+pub type EachTurn = Box<dyn Fn() + Send + Sync>;
+static EACH_TURN: OnceLock<EachTurn> = OnceLock::new();
+
+/// Once, before the game starts.
+pub fn each_turn(work: EachTurn) {
+    let _ = EACH_TURN.set(work);
+}
+
 /// Called by the game's main thread once for each of its turns.
 pub(crate) fn turn(c: &mut Cpu) {
     static ROOM: OnceLock<u32> = OnceLock::new();
@@ -239,6 +266,9 @@ pub(crate) fn turn(c: &mut Cpu) {
     };
     if whole != (0.0, 0.0) {
         call(c, ADD_EVENT, TOC, &[0, EVENT_MOUSE, whole.0 as i64 as u64, whole.1 as i64 as u64, 0, 0]);
+    }
+    if let Some(work) = EACH_TURN.get() {
+        crate::calls::waiting(c, work);
     }
 }
 
